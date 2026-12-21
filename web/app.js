@@ -9,6 +9,7 @@ const ICONS = {
   contacts: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6',
   jobs: 'M4 7h16v13H4zM9 7V4h6v3',
   projects: 'M3 6h6l2 2h10v11H3z',
+  templates: 'M5 4h14v4H5zM5 10h14v4H5zM5 16h9v4H5z',
   quotes: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7',
   invoices: 'M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6',
   expenses: 'M3 7h18v12H3zM3 11h18M7 15h3',
@@ -21,14 +22,15 @@ const ICONS = {
 };
 const SECTIONS = [
   ['dashboard', 'Dashboard'], ['contacts', 'Contacts'], ['pipeline', 'Pipeline'], ['jobs', 'Jobs'], ['projects', 'Projects'],
-  ['services', 'Services'], ['quotes', 'Quotes'], ['invoices', 'Invoices'], ['recurring', 'Recurring'], ['expenses', 'Expenses'],
+  ['templates', 'Templates'], ['services', 'Services'], ['quotes', 'Quotes'], ['invoices', 'Invoices'], ['recurring', 'Recurring'], ['expenses', 'Expenses'],
   ['scans', 'Scans'], ['reports', 'Reports'],
 ];
 // What a field login can open (the server enforces this too; this only tidies the menu).
 const FIELD_SECTIONS = ['dashboard', 'contacts', 'pipeline', 'jobs', 'projects', 'expenses', 'scans'];
 const COLUMNS = {
   contacts: [['name', 'Name'], ['company', 'Company'], ['kind', 'Type'], ['email', 'Email'], ['phone', 'Phone']],
-  projects: [['name', 'Name'], ['contactId', 'Client'], ['status', 'Status'], ['tasks', 'Tasks']],
+  projects: [['name', 'Name'], ['contactId', 'Client'], ['status', 'Status'], ['progress', 'Steps']],
+  templates: [['name', 'Name'], ['steps', 'Steps']],
   quotes: [['number', 'Number'], ['contactId', 'Client'], ['status', 'Status'], ['totalCents', 'Total']],
   invoices: [['number', 'Number'], ['contactId', 'Client'], ['state', 'Status'], ['dueDate', 'Due'], ['balanceCents', 'Balance due']],
   expenses: [['date', 'Date'], ['category', 'Category'], ['vendor', 'Vendor'], ['amountCents', 'Amount']],
@@ -37,7 +39,7 @@ const COLUMNS = {
 };
 const LABEL = {
   contacts: r => r.name + (r.company ? ` (${r.company})` : ''),
-  projects: r => r.name, jobs: r => r.title, quotes: r => r.number, invoices: r => r.number, recurring: r => r.name,
+  projects: r => r.name, templates: r => r.name, jobs: r => r.title, quotes: r => r.number, invoices: r => r.number, recurring: r => r.name,
 };
 
 let schema = null;
@@ -416,6 +418,8 @@ function cellText(key, r) {
   switch (key) {
     case 'contactId': return refName('contacts', r.contactId);
     case 'tasks': return r.tasks && r.tasks.length ? `${r.tasks.filter(t => t.done).length}/${r.tasks.length}` : '';
+    case 'progress': return r.steps && r.steps.length ? `${r.steps.filter(s => s.status === 'done').length}/${r.steps.length} done` : '';
+    case 'steps': return `${(r.steps || []).length} steps`;
     case 'state': return h('span', { class: `pill ${r.state}` }, r.state.replace('_', ' '));
     case 'status': return h('span', { class: `pill ${r.status}` }, r.status.replace('_', ' '));
     default:
@@ -559,6 +563,25 @@ async function downloadFile(path, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// One project in the portal: its progress bar and the steps, with the current one named.
+function projectCard(x) {
+  const steps = x.steps || [];
+  const done = steps.filter(s => s.status === 'done').length;
+  const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
+  const fill = h('div', { class: 'bar-fill' });
+  fill.style.width = `${pct}%`;
+  const cur = steps.find(s => s.status === 'current');
+  return h('div', { class: 'proj' },
+    h('div', { class: 'proj-head' }, h('strong', {}, x.name), h('span', { class: `pill ${x.status}` }, x.status.replace('_', ' '))),
+    x.description ? h('p', { class: 'muted' }, x.description) : null,
+    steps.length ? h('div', {},
+      h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct, 'aria-label': `${x.name} progress` }, fill),
+      h('p', { class: 'muted' }, `${done} of ${steps.length} steps done${cur ? ` · now: ${cur.title}` : ''}`),
+      h('ol', { class: 'steps-list' }, steps.map(s => h('li', { class: s.status }, s.title, ' ',
+        h('span', { class: 'muted' }, s.status === 'done' ? 'done' : s.status === 'current' ? 'in progress' : ''))))) : null,
+    x.tasks.length ? h('p', { class: 'muted' }, `${x.tasks.filter(t => t.done).length} of ${x.tasks.length} tasks done`) : null);
+}
+
 // A customer's own work: quotes (sign and download), invoices (download), projects and jobs.
 async function viewPortal(main) {
   const p = await api('GET', '/api/portal');
@@ -583,12 +606,7 @@ async function viewPortal(main) {
         h('td', { class: 'num' }, `${money(i.balanceCents)} due`),
         h('td', {}, h('button', { type: 'button', class: 'ghost', onclick: () => downloadFile(`/api/portal/invoices/${i.id}/pdf`, `${i.number}.pdf`).catch(e => alert(e.message)) }, 'PDF')))))))
     : none('No invoices yet.');
-  const projects = p.projects.length
-    ? p.projects.map(x => h('div', { class: 'proj' },
-        h('strong', {}, x.name), ' ', h('span', { class: `pill ${x.status}` }, x.status.replace('_', ' ')),
-        x.description ? h('p', { class: 'muted' }, x.description) : null,
-        x.tasks.length ? h('p', { class: 'muted' }, `${x.tasks.filter(t => t.done).length} of ${x.tasks.length} steps done`) : null))
-    : none('No projects yet.');
+  const projects = p.projects.length ? p.projects.map(projectCard) : none('No projects yet.');
   const jobs = p.jobs.length
     ? h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, p.jobs.map(j => h('tr', {},
         h('td', {}, j.title),
@@ -878,13 +896,20 @@ async function buildField(f, rec, ctx) {
     case 'rate': el = h('input', { type: 'number', step: '0.01', min: '0', max: '100', value: v ?? 0 }); read = () => Number(el.value) || 0; break;
     case 'auto': el = h('input', { readOnly: true, value: v || 'Assigned on save' }); read = () => undefined; break;
     case 'tasks': el = h('textarea', {}, (v || []).map(t => t.title).join('\n')); read = () => el.value.split('\n').map(s => s.trim()).filter(Boolean); break;
+    case 'steps': {
+      // One step per line. A step keeps its status while its title stays the same.
+      el = h('textarea', {}, (v || []).map(s => s.title).join('\n'));
+      read = () => el.value.split('\n').map(s => s.trim()).filter(Boolean)
+        .map(title => ({ title, status: (v || []).find(s => s.title === title)?.status || 'pending' }));
+      break;
+    }
     case 'lines': {
       const ed = linesEditor(rec || {}, () => ctx.refresh(), await refList('services'));
       el = ed.el; read = ed.read; break;
     }
     default: throw new Error(`Unknown field ${f.type}`);
   }
-  const wide = ['textarea', 'lines', 'tasks'].includes(f.type) || f.name === 'description';
+  const wide = ['textarea', 'lines', 'tasks', 'steps'].includes(f.type) || f.name === 'description';
   const label = f.name.replace(/Cents$/, '').replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()).replace('Id', '').trim();
   const node = f.type === 'lines'
     ? h('div', { class: 'wide' }, h('span', { class: 'hint' }, 'Line items'), el)
@@ -935,6 +960,24 @@ async function openForm(coll, rec) {
   const form = h('form', { onsubmit: e => { e.preventDefault(); submit(); }, oninput: () => updateTotals() }, grid, totalsEl);
   const extras = h('div', { class: 'section' });
   const foot = [err];
+
+  if (rec && coll === 'projects' && rec.steps && rec.steps.length) {
+    // Finishing a step marks the current one done and makes the next one current.
+    const steps = rec.steps;
+    const hasCurrent = steps.some(s => s.status === 'current');
+    const hasNext = steps.some(s => s.status === 'pending');
+    const advance = () => {
+      const out = steps.map(s => ({ ...s }));
+      const cur = out.findIndex(s => s.status === 'current');
+      if (cur >= 0) out[cur].status = 'done';
+      const next = out.findIndex(s => s.status === 'pending');
+      if (next >= 0) out[next].status = 'current';
+      return out;
+    };
+    if (hasCurrent || hasNext) foot.unshift(h('button', { type: 'button', onclick: () => submit({ steps: advance() }) }, hasCurrent ? 'Finish step' : 'Start next step'));
+    extras.append(h('h2', {}, 'Steps'), h('ol', { class: 'steps-list' }, steps.map(s => h('li', { class: s.status }, s.title, ' ',
+      h('span', { class: 'muted' }, s.status === 'done' ? 'done' : s.status === 'current' ? 'in progress' : '')))));
+  }
 
   if (rec && coll === 'quotes') {
     foot.unshift(h('button', { type: 'button', class: 'ghost', onclick: async () => {

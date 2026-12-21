@@ -287,8 +287,10 @@ function createRecord(db, coll, input, now = new Date().toISOString()) {
   if (f) data[f.name] = f.prefix + String(id).padStart(4, '0');
   // A project made from a template starts with the template's steps; the first one is current.
   if (coll === 'projects' && data.templateId && !data.steps.length) {
-    data.steps = db.templates.find(t => t.id === data.templateId).steps.map((s, i) => ({ title: s.title, status: i === 0 ? 'current' : 'pending' }));
+    data.steps = db.templates.find(t => t.id === data.templateId).steps.map(s => ({ title: s.title, status: 'pending' }));
   }
+  // Whatever the steps came from, a new project starts on its first step.
+  if (coll === 'projects' && data.steps.length && data.steps.every(s => s.status === 'pending')) data.steps[0].status = 'current';
   const rec = { id, ...data, createdAt: now, updatedAt: now };
   if (coll === 'invoices') rec.payments = [];
   db[coll].push(rec);

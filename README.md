@@ -60,6 +60,7 @@ invoiced, paid.
 | Reports | Profit and loss for any date range; monthly profit for a year; expenses by category; sales tax collected by month; CSV exports of invoices, quotes, payments, tax, expenses, jobs and contacts for any date range |
 | Team | Owner, office and field logins. Field workers see jobs, contacts, expenses and scans, not quotes, invoices or reports |
 | Backup | Download the encrypted data file from Settings, and restore it there, without SSH |
+| Project templates | Start a project from a list of steps (website build and rebuild included). Finish each step, and the customer sees progress in the portal |
 | Customer portal | Customers sign in to see their own projects, jobs, quotes and invoices, download PDFs, and sign their own quotes |
 | Email | Set up your mail server once in Settings, then send quotes and invoices straight to a customer |
 | Branding | Business name, logo and accent colour in the sidebar, sign-in page and browser tab |

@@ -220,3 +220,13 @@ main > * { min-width: 0; }
 .proj:last-child { border-bottom: 0; }
 
 .auth-card a { color: var(--accent); }
+
+/* Project steps and progress */
+.bar { height: 8px; background: var(--border); border-radius: 999px; overflow: hidden; margin: 10px 0 6px; }
+.bar-fill { height: 100%; background: var(--accent); }
+.steps-list { padding-left: 22px; margin: 6px 0; }
+.steps-list li { padding: 3px 0; }
+.steps-list li.done { color: var(--muted); }
+.steps-list li.current { font-weight: 600; }
+.steps-list li.pending { color: var(--muted); }
+.proj-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

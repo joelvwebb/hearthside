@@ -415,6 +415,41 @@ test("http: customer portal shows only the customer's own work and lets them sig
   assert.equal(after.body.quotes[0].signedName, 'Portal Ann');
 });
 
+test('http: project templates seed once, start projects with steps, and show progress to the customer', async () => {
+  const owner = (await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' })).body.token;
+  const tpls = (await call('GET', '/api/templates', undefined, owner)).body;
+  const build = tpls.find(t => t.name === 'Website build');
+  assert.deepEqual(tpls.map(t => t.name).sort(), ['Website build', 'Website rebuild']);
+  assert.equal(build.steps.length, 9);
+  assert.equal(tpls.find(t => t.name === 'Website rebuild').steps.length, 10);
+  assert.equal(build.steps.every(s => s.status === 'pending'), true);
+
+  const sam = (await call('POST', '/api/contacts', { name: 'Steps Sam' }, owner)).body;
+  assert.equal((await call('POST', '/api/users', { username: 'samsteps', password: 'portal password 1', role: 'customer', contactId: sam.id }, owner)).status, 201);
+  const samTok = (await call('POST', '/api/login', { username: 'samsteps', password: 'portal password 1' })).body.token;
+
+  const proj = await call('POST', '/api/projects', { name: 'Sam site', contactId: sam.id, templateId: build.id, status: 'active' }, owner);
+  assert.equal(proj.status, 201);
+  assert.equal(proj.body.steps.length, 9);
+  assert.equal(proj.body.steps[0].status, 'current', 'a new project starts on its first step');
+  assert.equal(proj.body.steps[1].status, 'pending');
+
+  const manual = await call('POST', '/api/projects', { name: 'Manual steps', steps: [{ title: 'One' }, { title: 'Two' }] }, owner);
+  assert.deepEqual(manual.body.steps.map(s => s.status), ['current', 'pending']);
+  assert.equal((await call('POST', '/api/projects', { name: 'Bad', steps: 'nope' }, owner)).status, 400);
+
+  // Finish step 1: the portal shows it done and step 2 in progress.
+  const steps = proj.body.steps.map((s, i) => ({ title: s.title, status: i === 0 ? 'done' : i === 1 ? 'current' : 'pending' }));
+  const upd = await call('PUT', `/api/projects/${proj.body.id}`, { name: 'Sam site', contactId: sam.id, templateId: build.id, status: 'active', steps }, owner);
+  assert.equal(upd.status, 200);
+  const view = (await call('GET', '/api/portal', undefined, samTok)).body;
+  assert.equal(view.projects[0].steps[0].status, 'done');
+  assert.equal(view.projects[0].steps[1].status, 'current');
+  assert.equal(view.projects[0].steps.length, 9);
+
+  assert.equal((await call('GET', '/api/templates', undefined, samTok)).status, 403, 'customers cannot read templates');
+});
+
 test('the data file is encrypted, and a wrong key file is refused', () => {
   const srv = require('../server/server');
   const db = crm.newDb();
