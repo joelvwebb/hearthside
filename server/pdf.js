@@ -154,7 +154,7 @@ function documentPdf(d) {
   const bx = logo ? 106 : 40;
   if (logo) {
     const lw = 56, lh = 56 * logo.h / logo.w;
-    ops.push({ kind: 'image', idx: 0, x: 40, y: 796 - lh, w: lw, h: lh });
+    ops.push({ kind: "image", idx: 0, x: 40, y: 812 - lh, w: lw, h: lh });
   }
   text(bx, 800, 18, biz.businessName || '', { bold: true });
   let y = 782;
