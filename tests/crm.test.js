@@ -1,0 +1,240 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-test-'));
+process.env.DATA_FILE = path.join(tmp, 'crm.json');
+const crm = require('../server/crm');
+const { server } = require('../server/server');
+
+const NOW = '2026-03-10T09:00:00.000Z';
+
+test('money and tax totals use integer cents', () => {
+  const t = crm.totals([{ description: 'a', qty: 2, unitCents: 1999 }, { description: 'b', qty: 1, unitCents: 500 }], 8.25);
+  assert.equal(t.subtotalCents, 4498);
+  assert.equal(t.taxCents, Math.round(4498 * 0.0825));
+  assert.equal(t.totalCents, t.subtotalCents + t.taxCents);
+});
+
+test('validation rejects bad input and drops unknown keys', () => {
+  const db = crm.newDb();
+  assert.throws(() => crm.cleanRecord(db, 'contacts', { kind: 'customer' }, null), /name is required/);
+  assert.throws(() => crm.cleanRecord(db, 'contacts', { name: 'x', kind: 'king' }, null), /kind must be one of/);
+  assert.throws(() => crm.cleanRecord(db, 'expenses', { date: '2026-02-30x', amountCents: 5 }, null), /date must be a date/);
+  assert.throws(() => crm.cleanRecord(db, 'expenses', { date: '2026-02-01', amountCents: 0 }, null), /amountCents is required/);
+  const c = crm.cleanRecord(db, 'contacts', { name: ' Ann ', isAdmin: true }, null);
+  assert.equal(c.name, 'Ann');
+  assert.equal('isAdmin' in c, false);
+});
+
+test('references must point at existing records', () => {
+  const db = crm.newDb();
+  assert.throws(() => crm.createRecord(db, 'jobs', { title: 'Fix sink', contactId: 99 }, NOW), /does not exist/);
+});
+
+test('quote to invoice, payments and overdue state', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Ann Smith', company: 'Smith Plumbing' }, NOW);
+  const q = crm.createRecord(db, 'quotes', { contactId: c.id, taxRate: 10, lines: [{ description: 'Pipe', qty: 1, unitCents: 10000 }] }, NOW);
+  assert.equal(q.number, 'Q-0001');
+  const inv = crm.quoteToInvoice(db, q.id, NOW);
+  assert.equal(inv.number, 'INV-0001');
+  assert.equal(inv.quoteId, q.id);
+  assert.equal(inv.dueDate, '2026-04-09');
+
+  // Payments need a sent invoice.
+  assert.throws(() => crm.recordPayment(db, inv.id, { amountCents: 100 }, NOW), /Only sent invoices/);
+  crm.updateRecord(db, 'invoices', inv.id, { ...crm.decorate('invoices', inv, '2026-03-10'), status: 'sent' }, NOW);
+
+  const after = crm.recordPayment(db, inv.id, { amountCents: 4000, date: '2026-03-11', method: 'Card' }, NOW);
+  assert.equal(after.balanceCents, 11000 - 4000);
+  assert.throws(() => crm.recordPayment(db, inv.id, { amountCents: 999999 }, NOW), /more than the balance/);
+  crm.recordPayment(db, inv.id, { amountCents: 7000, date: '2026-03-12' }, NOW);
+  assert.equal(crm.decorate('invoices', db.invoices[0], '2026-03-13').state, 'paid');
+});
+
+test('overdue invoices are flagged; editing keeps payments', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Bo' }, NOW);
+  const inv = crm.createRecord(db, 'invoices', { contactId: c.id, status: 'draft', dueDate: '2026-01-01', lines: [{ description: 'x', qty: 1, unitCents: 500 }] }, NOW);
+  crm.updateRecord(db, 'invoices', inv.id, { contactId: c.id, status: 'sent', dueDate: '2026-01-01', lines: [{ description: 'x', qty: 1, unitCents: 500 }] }, NOW);
+  crm.recordPayment(db, inv.id, { amountCents: 100 }, NOW);
+  crm.updateRecord(db, 'invoices', inv.id, { contactId: c.id, status: 'sent', dueDate: '2026-01-01', lines: [{ description: 'x', qty: 1, unitCents: 500 }] }, NOW);
+  assert.equal(db.invoices[0].payments.length, 1);
+  assert.equal(crm.decorate('invoices', db.invoices[0], '2026-03-10').state, 'overdue');
+});
+
+test('contacts cannot be deleted while jobs point at them', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Cy' }, NOW);
+  crm.createRecord(db, 'jobs', { title: 'Roof', contactId: c.id }, NOW);
+  assert.throws(() => crm.deleteRecord(db, 'contacts', c.id), /used by jobs/);
+  crm.deleteRecord(db, 'jobs', 1);
+  crm.deleteRecord(db, 'contacts', c.id);
+  assert.equal(db.contacts.length, 0);
+});
+
+test('profit report groups payments and expenses by month', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Di' }, NOW);
+  const inv = crm.createRecord(db, 'invoices', { contactId: c.id, status: 'draft', lines: [{ description: 'x', qty: 1, unitCents: 20000 }] }, NOW);
+  crm.updateRecord(db, 'invoices', inv.id, { contactId: c.id, status: 'sent', lines: inv.lines }, NOW);
+  crm.recordPayment(db, inv.id, { amountCents: 20000, date: '2026-02-05' }, NOW);
+  crm.createRecord(db, 'expenses', { date: '2026-02-09', amountCents: 5000, category: 'supplies' }, NOW);
+  const r = crm.profitReport(db, 2026);
+  assert.equal(r.months[1].incomeCents, 20000);
+  assert.equal(r.months[1].expenseCents, 5000);
+  assert.equal(r.totalProfitCents, 15000);
+  assert.equal(r.byCategory.supplies, 5000);
+});
+
+test('P&L statement covers only the chosen dates', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Fi' }, NOW);
+  const inv = crm.createRecord(db, 'invoices', { contactId: c.id, status: 'draft', lines: [{ description: 'x', qty: 1, unitCents: 30000 }] }, NOW);
+  crm.updateRecord(db, 'invoices', inv.id, { contactId: c.id, status: 'sent', lines: inv.lines }, NOW);
+  crm.recordPayment(db, inv.id, { amountCents: 30000, date: '2026-03-02' }, NOW);
+  crm.createRecord(db, 'expenses', { date: '2026-03-05', amountCents: 9000, category: 'supplies' }, NOW);
+  crm.createRecord(db, 'expenses', { date: '2026-04-05', amountCents: 500, category: 'travel' }, NOW);
+  const q1 = crm.plStatement(db, '2026-01-01', '2026-03-31');
+  assert.equal(q1.incomeCents, 30000);
+  assert.equal(q1.expenseCents, 9000);
+  assert.equal(q1.netProfitCents, 21000);
+  assert.deepEqual(q1.expenseLines, [{ category: 'supplies', cents: 9000 }]);
+});
+
+test('email body escapes customer text and shows the totals', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Gia <script>' }, NOW);
+  const q = crm.createRecord(db, 'quotes', { contactId: c.id, taxRate: 10, notes: 'Thanks & regards', lines: [{ description: 'Pipe <b>', qty: 2, unitCents: 1000 }] }, NOW);
+  const msg = crm.documentEmail('quote', q, c, 'Hearthside');
+  assert.match(msg.subject, /Quote Q-0001/);
+  assert.ok(!msg.html.includes('<script>') && msg.html.includes('Gia &lt;script&gt;'));
+  assert.ok(msg.html.includes('Pipe &lt;b&gt;'));
+  assert.ok(msg.html.includes('Total $22.00'));
+  assert.ok(msg.html.includes('Thanks &amp; regards'));
+});
+
+test('SMTP settings validate, keep the saved password, and clear when host is empty', () => {
+  assert.equal(crm.cleanSmtp({ host: '' }, null), null);
+  assert.throws(() => crm.cleanSmtp({ host: 'smtp.x', from: 'not-an-email' }, null), /From address/);
+  const first = crm.cleanSmtp({ host: 'smtp.x', port: 587, from: 'shop@x.com', pass: 'secret' }, null);
+  const kept = crm.cleanSmtp({ host: 'smtp.x', port: 587, from: 'shop@x.com', pass: '' }, first);
+  assert.equal(kept.pass, 'secret');
+  const db = crm.newDb();
+  db.settings = { smtp: kept };
+  assert.equal(crm.smtpPublic(db).hasPassword, true);
+  assert.equal('pass' in crm.smtpPublic(db), false);
+  assert.equal('smtp' in crm.branding(db), false);
+});
+
+test('CSV export filters by date and escapes formulas and commas', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Ivy, Ltd' }, NOW);
+  crm.createRecord(db, 'expenses', { date: '2026-03-05', amountCents: 1250, category: 'supplies', vendor: '=HYPERLINK(1)' }, NOW);
+  crm.createRecord(db, 'expenses', { date: '2026-06-05', amountCents: 900, category: 'travel', vendor: 'Train' }, NOW);
+  const csv = crm.exportCsv(db, 'expenses', '2026-01-01', '2026-03-31');
+  assert.match(csv, /^Date,Category,Vendor,Description,Amount\r\n/);
+  assert.ok(csv.includes("'=HYPERLINK(1)"));
+  assert.ok(!csv.includes('Train'));
+  assert.ok(csv.includes('12.50'));
+  assert.ok(crm.exportCsv(db, 'contacts', '2026-01-01', '2026-01-02').includes('"Ivy, Ltd"'));
+  assert.equal(crm.toCsv(['A'], [['x,"y"']]), 'A\r\n"x,""y"""\r\n');
+});
+
+test('password hashing verifies only the right password', () => {
+  const { salt, hash } = crm.hashPassword('correct horse');
+  const user = { salt, hash };
+  assert.equal(crm.checkPassword('correct horse', user), true);
+  assert.equal(crm.checkPassword('wrong horse!', user), false);
+});
+
+// ---------- HTTP end to end ----------
+
+let base;
+test.before(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+test.after(() => { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+
+async function call(method, p, body, token) {
+  const res = await fetch(base + p, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+test('http: setup, sign in, protected API, and the full money flow', async () => {
+  assert.equal((await call('GET', '/api/status')).body.configured, false);
+  assert.equal((await call('GET', '/api/contacts')).status, 401);
+  assert.equal((await call('POST', '/api/setup', { username: 'owner', password: 'short' })).status, 400);
+  const setup = await call('POST', '/api/setup', { username: 'owner', password: 'a long enough password' });
+  assert.equal(setup.status, 201);
+  const token = setup.body.token;
+  assert.equal((await call('POST', '/api/setup', { username: 'evil', password: 'another long one' })).status, 409);
+  assert.equal((await call('POST', '/api/login', { username: 'owner', password: 'nope nope nope' })).status, 401);
+  assert.equal((await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' })).status, 200);
+
+  const contact = await call('POST', '/api/contacts', { name: 'Eve Holt', company: 'Holt Joinery', kind: 'customer' }, token);
+  assert.equal(contact.status, 201);
+  const quote = await call('POST', '/api/quotes', { contactId: contact.body.id, taxRate: 0, lines: [{ description: 'Desk', qty: 2, unitCents: 25000 }] }, token);
+  assert.equal(quote.body.totalCents, 50000);
+  const inv = await call('POST', `/api/quotes/${quote.body.id}/convert`, undefined, token);
+  assert.equal(inv.status, 201);
+  assert.equal(inv.body.state, 'draft');
+  assert.equal((await call('PUT', `/api/invoices/${inv.body.id}`, { ...inv.body, status: 'sent', lines: inv.body.lines }, token)).status, 200);
+  const pay = await call('POST', `/api/invoices/${inv.body.id}/payments`, { amountCents: 50000, method: 'Bank transfer' }, token);
+  assert.equal(pay.body.state, 'paid');
+
+  const dash = await call('GET', '/api/dashboard', undefined, token);
+  assert.equal(dash.body.receivableCents, 0);
+  assert.equal(dash.status, 200);
+  const del = await call('DELETE', `/api/contacts/${contact.body.id}`, undefined, token);
+  assert.equal(del.status, 409);
+  assert.equal((await call('GET', '/api/reports/profit?year=abc', undefined, token)).status, 400);
+  assert.equal((await call('GET', '/api/nonsense', undefined, token)).status, 404);
+  assert.equal((await call('POST', '/api/logout', undefined, token)).status, 200);
+  assert.equal((await call('GET', '/api/me', undefined, token)).status, 401);
+});
+
+test('http: job status change sends the full record back (as the Android app does), and expenses', async () => {
+  const setup = await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' });
+  const token = setup.body.token;
+  const job = await call('POST', '/api/jobs', { title: 'Fix gutter', status: 'open', amountCents: 12000 }, token);
+  assert.equal(job.status, 201);
+  const moved = await call('PUT', `/api/jobs/${job.body.id}`, { ...job.body, status: 'done' }, token);
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.status, 'done');
+  assert.equal(moved.body.amountCents, 12000);
+  const exp = await call('POST', '/api/expenses', { date: '2026-03-01', amountCents: 2599, category: 'supplies', vendor: 'Hardware Co' }, token);
+  assert.equal(exp.status, 201);
+  assert.equal((await call('POST', '/api/expenses', { date: '2026-03-01', amountCents: 0 }, token)).status, 400);
+  const list = await call('GET', '/api/expenses?q=hardware', undefined, token);
+  assert.equal(list.body.length, 1);
+});
+
+test('http: emailing needs email set up first', async () => {
+  const token = (await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' })).body.token;
+  const c = await call('POST', '/api/contacts', { name: 'Hal', email: 'hal@example.com' }, token);
+  const q = await call('POST', '/api/quotes', { contactId: c.body.id, lines: [{ description: 'Job', qty: 1, unitCents: 500 }] }, token);
+  const r = await call('POST', `/api/quotes/${q.body.id}/email`, {}, token);
+  assert.equal(r.status, 409);
+  const put = await call('PUT', '/api/settings', { businessName: 'Hearthside', smtp: { host: 'smtp.example.com', port: 587, from: 'shop@example.com', pass: 'x' } }, token);
+  assert.equal(put.body.smtp.hasPassword, true);
+  assert.equal('pass' in put.body.smtp, false);
+  assert.equal((await call('POST', `/api/quotes/${q.body.id}/email`, { to: 'not an email' }, token)).status, 400);
+});
+
+test('http: static files stay inside the web folder', async () => {
+  const ok = await fetch(base + '/');
+  assert.equal(ok.status, 200);
+  assert.match(await ok.text(), /Hearthside/);
+  const bad = await fetch(base + '/..%2Fserver%2Fcrm.js');
+  assert.equal(bad.status, 404);
+});

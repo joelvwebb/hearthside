@@ -1,0 +1,17 @@
+{
+  "name": "business-crm",
+  "version": "0.1.0",
+  "description": "Small business CRM: contacts, jobs, projects, quotes, invoices, expenses and profit reports. Self-hosted.",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --check server/server.js && node --check server/crm.js && node --test"
+  },
+  "dependencies": {
+    "nodemailer": "^6.10.1"
+  }
+}

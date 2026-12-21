@@ -1,0 +1,44 @@
+# Business CRM as a CasaOS-managed app, so the dashboard shows its name and logo.
+#
+# Import it in CasaOS: App Store > Custom Install > Import (top right) > paste this file.
+# First time only, stop any older container with the same name:  docker rm -f business-crm
+# Updates after that:  sh /DATA/AppData/business-crm-src/casaos-redeploy.sh
+name: business-crm
+services:
+  business-crm:
+    image: business-crm:latest
+    container_name: business-crm
+    restart: unless-stopped
+    ports:
+      - target: 8792
+        published: "8792"
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: /DATA/AppData/business-crm/data
+        target: /data
+    x-casaos:
+      ports:
+        - container: "8792"
+          description:
+            en_us: CRM web address
+      volumes:
+        - container: /data
+          description:
+            en_us: CRM database (crm.json). Back this folder up.
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: business-crm
+  author: Business CRM
+  category: Productivity
+  description:
+    en_us: Contacts, jobs, projects, quotes, invoices, basic accounting and profit reports for a small business.
+  index: /
+  port_map: "8792"
+  scheme: http
+  tagline:
+    en_us: Small business CRM, quotes and invoices
+  title:
+    en_us: Business CRM
