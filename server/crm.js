@@ -424,11 +424,11 @@ function tokenHash(token) { return crypto.createHash('sha256').update(token).dig
 
 // ---------- branding (business name, logo, accent colour) ----------
 
-const BRAND_DEFAULTS = { businessName: 'Hearthside', logo: '', accent: '#5B5BD6' };
+const BRAND_DEFAULTS = { businessName: 'Hearthside', logo: '', accent: '#5B5BD6', address: '', phone: '', email: '', website: '', taxId: '', footer: '' };
 
 function branding(db) {
-  const { businessName, logo, accent } = { ...BRAND_DEFAULTS, ...(db.settings || {}) };
-  return { businessName, logo, accent };
+  const { smtp, ...saved } = db.settings || {};
+  return { ...BRAND_DEFAULTS, ...saved };
 }
 
 // SMTP settings. The password is never returned to the browser; an empty password keeps the saved one.
@@ -452,7 +452,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const escapeHtml = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // Builds the email for a quote or invoice. Every value is escaped before it goes into HTML.
-function documentEmail(kind, rec, contact, business) {
+function documentEmail(kind, rec, contact, biz) {
+  const business = biz.businessName;
+  const contactLines = [biz.address, biz.phone, biz.email, biz.website, biz.taxId ? 'Tax no. ' + biz.taxId : '']
+    .filter(Boolean).map(escapeHtml).join('<br>');
   const t = totals(rec.lines, rec.taxRate);
   const money = c => `$${(c / 100).toFixed(2)}`;
   const isQuote = kind === 'quote';
@@ -470,9 +473,9 @@ function documentEmail(kind, rec, contact, business) {
     `<tbody>${rows}</tbody></table>` +
     `<p style="text-align:right">Subtotal ${money(t.subtotalCents)}<br>Tax ${money(t.taxCents)}<br><strong>Total ${money(t.totalCents)}</strong></p>` +
     balance + (rec.notes ? `<p>${escapeHtml(rec.notes)}</p>` : '') +
-    `<p style="color:#666">${escapeHtml(business)}</p></div>`;
+    `<p style="color:#666">${escapeHtml(business)}<br>${contactLines}</p>${biz.footer ? `<p style="color:#666">${escapeHtml(biz.footer)}</p>` : ''}</div>`;
   const textLines = [title, due, '', ...rec.lines.map(l => `${l.description}: ${l.qty} x ${money(l.unitCents)}`),
-    '', `Total ${money(t.totalCents)}`, rec.notes || ''];
+    '', `Total ${money(t.totalCents)}`, rec.notes || '', ...[biz.businessName, biz.address, biz.phone, biz.email, biz.footer].filter(Boolean)];
   return { subject: `${title} from ${business}`, html, text: textLines.filter(x => x !== undefined).join('\n') };
 }
 
@@ -488,7 +491,13 @@ function cleanBranding(input) {
   }
   const accent = text(input.accent, 'Accent colour', 7) || BRAND_DEFAULTS.accent;
   if (!/^#[0-9a-fA-F]{6}$/.test(accent)) throw new HttpError(400, 'Accent colour must look like #5B5BD6');
-  return { businessName, logo, accent };
+  const email = text(input.email, 'Business email', 200);
+  if (email && !EMAIL_RE.test(email)) throw new HttpError(400, 'Business email must be an email address');
+  const extra = {};
+  for (const k of ['address', 'phone', 'website', 'taxId', 'footer']) {
+    extra[k] = text(input[k], k, k === 'address' || k === 'footer' ? 500 : 120);
+  }
+  return { businessName, logo, accent, email, ...extra };
 }
 
 // ---------- scanned documents (photos stored as files; metadata here) ----------

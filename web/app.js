@@ -403,11 +403,20 @@ async function viewSettings(main) {
   const smtpPass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: sm.hasPassword ? 'Saved (leave blank to keep)' : '' });
   const smtpFrom = h('input', { value: sm.from || '', placeholder: 'billing@yourbusiness.com' });
 
+  const info = {};
+  const fld = (key, label, multi) => {
+    const el = h(multi ? 'textarea' : 'input', { rows: multi ? 3 : undefined, maxLength: 500 });
+    el.value = b[key] || '';
+    info[key] = el;
+    return h('label', {}, h('span', {}, label), el);
+  };
+  const collectInfo = () => Object.fromEntries(Object.entries(info).map(([k, el]) => [k, el.value.trim()]));
+
   const save = h('button', { type: 'button', onclick: async () => {
     err.textContent = ''; ok.textContent = '';
     try {
       const out = await api('PUT', '/api/settings', {
-        businessName: name.value.trim(), logo, accent: accent.value,
+        ...collectInfo(), businessName: name.value.trim(), logo, accent: accent.value,
         smtp: { host: smtpHost.value.trim(), port: Number(smtpPort.value) || 587, secure: smtpSecure.checked,
           user: smtpUser.value.trim(), pass: smtpPass.value, from: smtpFrom.value.trim() },
       });
@@ -426,6 +435,16 @@ async function viewSettings(main) {
         reset)),
       h('label', {}, h('span', {}, 'Business name'), name),
       h('label', {}, h('span', {}, 'Accent colour'), accent)),
+    h('section', { class: 'card settings section' },
+      h('h2', {}, 'Business information'),
+      h('p', { class: 'hint' }, 'Printed on quotes and invoices you send by email.'),
+      h('div', { class: 'form-grid' },
+        fld('address', 'Address', true),
+        fld('phone', 'Phone'),
+        fld('email', 'Email'),
+        fld('website', 'Website'),
+        fld('taxId', 'Tax or ABN number'),
+        fld('footer', 'Footer note', true))),
     h('section', { class: 'card settings section' },
       h('h2', {}, 'Email'),
       h('p', { class: 'hint' }, 'Used to send quotes and invoices to customers. Use your mail provider’s SMTP details (an app password if it asks for one).'),

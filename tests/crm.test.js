@@ -110,12 +110,21 @@ test('email body escapes customer text and shows the totals', () => {
   const db = crm.newDb();
   const c = crm.createRecord(db, 'contacts', { name: 'Gia <script>' }, NOW);
   const q = crm.createRecord(db, 'quotes', { contactId: c.id, taxRate: 10, notes: 'Thanks & regards', lines: [{ description: 'Pipe <b>', qty: 2, unitCents: 1000 }] }, NOW);
-  const msg = crm.documentEmail('quote', q, c, 'Hearthside');
+  const msg = crm.documentEmail('quote', q, c, { businessName: 'Hearthside', address: '1 Forge Lane', phone: '555-0100', footer: 'Thanks for choosing us' });
+  assert.ok(msg.html.includes('1 Forge Lane') && msg.html.includes('Thanks for choosing us'));
   assert.match(msg.subject, /Quote Q-0001/);
   assert.ok(!msg.html.includes('<script>') && msg.html.includes('Gia &lt;script&gt;'));
   assert.ok(msg.html.includes('Pipe &lt;b&gt;'));
   assert.ok(msg.html.includes('Total $22.00'));
   assert.ok(msg.html.includes('Thanks &amp; regards'));
+});
+
+test('business details validate and come back with the branding', () => {
+  assert.throws(() => crm.cleanBranding({ businessName: 'Shop', email: 'not-an-email' }), /email/i);
+  const b = crm.cleanBranding({ businessName: 'Shop', address: '1 Forge Lane', phone: '555-0100', email: 'shop@example.com', taxId: 'EIN 12-3456789' });
+  assert.equal(b.address, '1 Forge Lane');
+  assert.equal(crm.branding({ settings: { ...b, smtp: { pass: 'x' } } }).taxId, 'EIN 12-3456789');
+  assert.equal('smtp' in crm.branding({ settings: { smtp: { pass: 'x' } } }), false);
 });
 
 test('SMTP settings validate, keep the saved password, and clear when host is empty', () => {

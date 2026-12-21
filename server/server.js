@@ -193,7 +193,7 @@ async function api(req, res, url) {
   if (p === '/api/settings' && method === 'PUT') {
     const body = await readBody(req);
     const prev = db.settings || {};
-    db.settings = { ...prev, ...crm.cleanBranding(body), smtp: crm.cleanSmtp(body.smtp, prev.smtp) };
+    db.settings = { ...prev, ...crm.cleanBranding(body), smtp: body.smtp === undefined ? prev.smtp : crm.cleanSmtp(body.smtp, prev.smtp) };
     save(db);
     return send(res, 200, { ...crm.branding(db), smtp: crm.smtpPublic(db) });
   }
@@ -208,7 +208,7 @@ async function api(req, res, url) {
     const to = String(body.to || (contact && contact.email) || '').trim();
     if (!crm.EMAIL_RE.test(to)) throw new crm.HttpError(400, 'Enter the customer email address');
     if (kind === 'invoice' && rec.status === 'void') throw new crm.HttpError(409, 'Voided invoices cannot be emailed');
-    const msg = crm.documentEmail(kind, rec, contact, crm.branding(db).businessName);
+    const msg = crm.documentEmail(kind, rec, contact, crm.branding(db));
     try {
       const transport = nodemailer.createTransport({ host: smtp.host, port: smtp.port, secure: smtp.secure, auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined });
       await transport.sendMail({ from: smtp.from, to, subject: msg.subject, html: msg.html, text: msg.text });
