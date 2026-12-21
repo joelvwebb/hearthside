@@ -34,7 +34,7 @@ services:
             en_us: Encryption key for the database. Keep a copy somewhere safe.
 x-casaos:
   # The dashboard loads this image from the server itself. Change the address to your CasaOS server's LAN IP.
-  icon: http://192.168.0.102:18792/icon-512.png
+  icon: https://hearthside.joelvwebb.com/icon-512.png
   architectures:
     - amd64
     - arm64
