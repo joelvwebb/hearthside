@@ -11,5 +11,6 @@ docker run -d --name business-crm --restart unless-stopped -p 18792:18792 \
   -v /DATA/AppData/business-crm/data:/data \
   -v /DATA/AppData/business-crm/keys:/keys \
   --label com.docker.compose.project=business-crm --label com.docker.compose.service=business-crm \
+  --label icon=http://192.168.0.102:18792/icon-512.png \
   business-crm:latest >/dev/null
-echo "Hearthside restarted on port 18792"
+echo "Hearthside restarted on port 18792. If CasaOS shows it as Legacy, import casaos-app.yml again (Custom Install)."
