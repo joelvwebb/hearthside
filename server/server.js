@@ -14,6 +14,7 @@ const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, '..', 'data', 'c
 // The encryption key sits in its own folder beside the data folder, so copying the data folder alone is not enough.
 const KEY_FILE = process.env.KEY_FILE || path.join(path.dirname(DATA_FILE), '..', 'keys', 'crm.key');
 const WEB_DIR = path.join(__dirname, '..', 'web');
+const APP_VERSION = require('../package.json').version;
 const SESSION_DAYS = 30;
 const MAX_BODY = 1024 * 1024;
 const MAX_RESTORE = 100 * 1024 * 1024;
@@ -307,7 +308,7 @@ async function api(req, res, url) {
   // Public: setup state, first-user setup, sign-in.
   if (p === '/api/status' && method === 'GET') {
     const { businessName, logo, accent } = crm.branding(db);
-    return send(res, 200, { configured: db.users.length > 0, businessName, logo, accent });
+    return send(res, 200, { configured: db.users.length > 0, businessName, logo, accent, version: APP_VERSION });
   }
   if (p === '/api/setup' && method === 'POST') {
     if (db.users.length) throw new crm.HttpError(409, 'Already set up');

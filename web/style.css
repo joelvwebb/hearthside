@@ -230,3 +230,10 @@ main > * { min-width: 0; }
 .steps-list li.current { font-weight: 600; }
 .steps-list li.pending { color: var(--muted); }
 .proj-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* About card */
+.about-links { padding-left: 18px; margin: 8px 0 12px; }
+.about-links li { margin: 4px 0; }
+.about a { color: var(--accent); }
+.about details summary { cursor: pointer; color: var(--accent); margin-top: 8px; }
+.about .licence { white-space: pre-wrap; font-size: 12px; color: var(--muted); background: var(--surface-2); border-radius: 10px; padding: 12px; margin-top: 8px; }

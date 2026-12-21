@@ -716,7 +716,45 @@ async function viewSettings(main) {
   }
   main.append(passwordCard());
   if (me.role === 'owner') main.append(await teamCard(), backupCard());
+  main.append(aboutCard((await api('GET', '/api/status')).version));
 }
+
+// About Hearthside: version, the website and source links, and the licence.
+function aboutCard(version) {
+  const link = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label);
+  return h('section', { class: 'card settings section about' },
+    h('h2', {}, 'About Hearthside'),
+    h('p', {}, `Version ${version}. A small business CRM you run on your own server: customers, jobs, projects, quotes, contracts, invoices, expenses, scans and reports.`),
+    h('ul', { class: 'about-links' },
+      h('li', {}, 'Website: ', link('https://hearthside.joelvwebb.com', 'hearthside.joelvwebb.com')),
+      h('li', {}, 'User manual: ', link('https://hearthside.joelvwebb.com/manual.html', 'hearthside.joelvwebb.com/manual.html')),
+      h('li', {}, 'Source code and issues: ', link('https://github.com/joelvwebb/hearthside', 'github.com/joelvwebb/hearthside'))),
+    h('details', {},
+      h('summary', {}, 'Licence: MIT'),
+      h('pre', { class: 'licence' }, MIT_LICENCE)));
+}
+
+const MIT_LICENCE = `MIT License
+
+Copyright (c) 2026 joelvwebb
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
 
 function passwordCard() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
