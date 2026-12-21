@@ -1,4 +1,6 @@
 data
+keys
 node_modules
+*.zip
 android/build
 android/.gradle

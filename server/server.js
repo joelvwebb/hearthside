@@ -1,5 +1,5 @@
 'use strict';
-// Small business CRM: one Node process, JSON data file, no npm dependencies.
+// Small business CRM: one Node process, an encrypted JSON data file, nodemailer for email. No other npm dependencies.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,32 +11,76 @@ const { documentPdf, parseImage } = require('./pdf');
 const PORT = Number(process.env.PORT || 18792);
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, '..', 'data', 'crm.json');
+// The encryption key sits in its own folder beside the data folder, so copying the data folder alone is not enough.
+const KEY_FILE = process.env.KEY_FILE || path.join(path.dirname(DATA_FILE), '..', 'keys', 'crm.key');
 const WEB_DIR = path.join(__dirname, '..', 'web');
 const SESSION_DAYS = 30;
 const MAX_BODY = 1024 * 1024;
+const MAX_RESTORE = 100 * 1024 * 1024;
 const ATTACH_DIR = path.join(path.dirname(DATA_FILE), 'attachments');
 const PHOTO_BODY = 9 * 1024 * 1024; // base64 of a 6 MB photo, plus JSON
 
-// ---------- storage: whole-file JSON, written atomically ----------
+// ---------- encryption: AES-256-GCM, key in KEY_FILE ----------
+
+function readKey() {
+  if (!fs.existsSync(KEY_FILE)) return null;
+  const key = Buffer.from(fs.readFileSync(KEY_FILE, 'utf8').trim(), 'base64');
+  if (key.length !== 32) throw new Error(`The key file at ${KEY_FILE} is not valid`);
+  return key;
+}
+
+function makeKey() {
+  fs.mkdirSync(path.dirname(KEY_FILE), { recursive: true, mode: 0o700 });
+  const key = crypto.randomBytes(32);
+  fs.writeFileSync(KEY_FILE, `${key.toString('base64')}\n`, { mode: 0o600, flag: 'wx' });
+  return key;
+}
+
+// Stored as { v, iv, tag, data }. A file from before encryption is plain JSON and is still read.
+function decodeStored(buf, key) {
+  const obj = JSON.parse(buf.toString('utf8'));
+  if (!obj || obj.v !== 1) return obj;
+  if (!key) throw new Error(`Encrypted data needs its key file at ${KEY_FILE}`);
+  const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(obj.iv, 'base64'));
+  d.setAuthTag(Buffer.from(obj.tag, 'base64'));
+  let plain;
+  try { plain = Buffer.concat([d.update(Buffer.from(obj.data, 'base64')), d.final()]); }
+  catch { throw new Error('The data could not be decrypted: this key file does not match'); }
+  return JSON.parse(plain.toString('utf8'));
+}
+
+function encodeStored(db, key) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([c.update(JSON.stringify(db)), c.final()]);
+  return JSON.stringify({ v: 1, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') });
+}
+
+// ---------- storage: written atomically ----------
+
+// Older data files have users without a role; they were the owner.
+function normalise(stored) {
+  const fresh = crm.newDb();
+  const users = (stored.users || []).map(u => ({ role: 'owner', ...u }));
+  return { ...fresh, ...stored, users, seq: { ...fresh.seq, ...stored.seq } };
+}
 
 function load() {
-  const fresh = crm.newDb();
-  if (!fs.existsSync(DATA_FILE)) return fresh;
-  const stored = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  // Keep counters for collections added since the file was written (e.g. services).
-  return { ...fresh, ...stored, seq: { ...fresh.seq, ...stored.seq } };
+  if (!fs.existsSync(DATA_FILE)) return crm.newDb();
+  return normalise(decodeStored(fs.readFileSync(DATA_FILE), readKey()));
 }
 
 function save(db) {
+  const key = readKey() || makeKey();
   fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
   const tmp = `${DATA_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(db), { mode: 0o600 });
+  fs.writeFileSync(tmp, encodeStored(db, key), { mode: 0o600 });
   fs.renameSync(tmp, DATA_FILE);
 }
 
 // ---------- sign-in ----------
 
-const failures = new Map(); // ip+user -> { count, until }
+const failures = new Map(); // username -> { count, until }
 
 function checkThrottle(key) {
   const f = failures.get(key);
@@ -66,6 +110,76 @@ function userFromRequest(db, req) {
   return db.users.find(u => u.id === s.userId) || null;
 }
 
+function cleanUsername(v) {
+  const username = typeof v === 'string' ? v.trim() : '';
+  if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) throw new crm.HttpError(400, 'Username: 3 to 40 letters, numbers, dots, dashes or underscores');
+  return username;
+}
+
+function setPassword(user, password) {
+  if (typeof password !== 'string' || password.length < 10) throw new crm.HttpError(400, 'Password must be at least 10 characters');
+  Object.assign(user, crm.hashPassword(password));
+}
+
+function cleanRole(v) {
+  if (!crm.ROLES.includes(v)) throw new crm.HttpError(400, 'Role must be owner, office or field');
+  return v;
+}
+
+const publicUser = u => ({ id: u.id, username: u.username, role: u.role, createdAt: u.createdAt });
+const owners = db => db.users.filter(u => u.role === 'owner').length;
+
+// ---------- files and documents ----------
+
+function openBytes(buf) {
+  const key = readKey();
+  if (!key) throw new Error(`Scanned files need the key file at ${KEY_FILE}`);
+  const d = crypto.createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12));
+  d.setAuthTag(buf.subarray(12, 28));
+  return Buffer.concat([d.update(buf.subarray(28)), d.final()]);
+}
+
+function attachmentPath(meta) { return path.join(ATTACH_DIR, String(meta.id)); }
+
+function attachmentBytes(meta) {
+  const raw = fs.readFileSync(attachmentPath(meta));
+  return meta.enc ? openBytes(raw) : raw;
+}
+
+function addAttachment(db, { name, mime, bytes, contactId }) {
+  const key = readKey() || makeKey();
+  const id = ++db.seq.attachments;
+  fs.mkdirSync(ATTACH_DIR, { recursive: true });
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  // Layout: iv (12 bytes), auth tag (16 bytes), ciphertext. openBytes reads it in the same order.
+  const ct = Buffer.concat([c.update(bytes), c.final()]);
+  const body = Buffer.concat([iv, c.getAuthTag(), ct]);
+  fs.writeFileSync(path.join(ATTACH_DIR, String(id)), body, { mode: 0o600 });
+  const meta = { id, name, mime, size: bytes.length, contactId, enc: true, createdAt: new Date().toISOString() };
+  db.attachments.push(meta);
+  return meta;
+}
+
+// The PDF for a quote or invoice. A signed quote returns its stored signed copy.
+function documentBytes(db, coll, rec, { contract = false, signature = null } = {}) {
+  const meta = coll === 'quotes' && rec.signedAttachmentId && !signature && db.attachments.find(a => a.id === rec.signedAttachmentId);
+  if (meta) return attachmentBytes(meta);
+  const isQuote = coll === 'quotes';
+  const biz = crm.branding(db);
+  const contact = db.contacts.find(c => c.id === rec.contactId) || null;
+  const paidCents = isQuote ? undefined : (rec.payments || []).reduce((s, x) => s + x.amountCents, 0);
+  const isContract = isQuote && (contract || !!signature);
+  return documentPdf({
+    title: isContract ? 'CONTRACT' : (isQuote ? 'QUOTE' : 'INVOICE'), number: rec.number, issueDate: rec.issueDate || crm.today(),
+    dueLabel: isQuote ? 'Valid until' : 'Due', due: isQuote ? rec.validUntil : rec.dueDate,
+    biz, contact, lines: rec.lines, taxRate: rec.taxRate, totals: crm.totals(rec.lines, rec.taxRate),
+    paidCents, notes: rec.notes, signature, signLine: contract && !signature,
+    // Your uploaded logo if it is PNG or JPEG; otherwise the Hearthside icon. SVG and WebP are not printed.
+    logo: parseImage(biz.logo || fs.readFileSync(path.join(WEB_DIR, 'icon-512.png'))),
+  });
+}
+
 // ---------- HTTP helpers ----------
 
 function send(res, status, body) {
@@ -89,6 +203,29 @@ function readBody(req, limit = MAX_BODY) {
     });
     req.on('error', reject);
   });
+}
+
+function readRaw(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(new crm.HttpError(413, 'Backup file too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// Dates for reports and exports. Reports need both; exports may leave them open.
+function dateRange(url, required) {
+  const from = url.searchParams.get('from') || (required ? '' : '0000-01-01');
+  const to = url.searchParams.get('to') || (required ? '' : '9999-12-31');
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (!day.test(from) || !day.test(to) || from > to) throw new crm.HttpError(400, 'Give from and to dates (YYYY-MM-DD), from on or before to');
+  return { from, to };
 }
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
@@ -121,15 +258,12 @@ async function api(req, res, url) {
   if (p === '/api/setup' && method === 'POST') {
     if (db.users.length) throw new crm.HttpError(409, 'Already set up');
     const body = await readBody(req);
-    const username = typeof body.username === 'string' ? body.username.trim() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) throw new crm.HttpError(400, 'Username: 3 to 40 letters, numbers, dots, dashes or underscores');
-    if (password.length < 10) throw new crm.HttpError(400, 'Password must be at least 10 characters');
-    const { salt, hash } = crm.hashPassword(password);
-    db.users.push({ id: 1, username, salt, hash, createdAt: new Date().toISOString() });
+    const u = { id: 1, username: cleanUsername(body.username), role: 'owner', createdAt: new Date().toISOString() };
+    setPassword(u, body.password);
+    db.users.push(u);
     const token = issueToken(db, 1);
     save(db);
-    return send(res, 201, { token, username });
+    return send(res, 201, { token, username: u.username });
   }
   if (p === '/api/login' && method === 'POST') {
     const body = await readBody(req);
@@ -149,9 +283,12 @@ async function api(req, res, url) {
     return send(res, 200, { token, username: user.username });
   }
 
-  // Everything below needs a signed-in user.
+  // Everything below needs a signed-in user, and the user's role must allow the request.
   const user = userFromRequest(db, req);
   if (!user) throw new crm.HttpError(401, 'Sign in first');
+  if (!crm.roleAllows(user.role, method, p)) throw new crm.HttpError(403, 'Your role cannot do that');
+  // Recurring invoices are made the next time anyone signs in or uses the app.
+  if (crm.advanceRecurring(db, crm.today(), new Date().toISOString()) > 0) save(db);
 
   if (p === '/api/logout' && method === 'POST') {
     const token = req.headers.authorization.slice(7);
@@ -159,33 +296,90 @@ async function api(req, res, url) {
     save(db);
     return send(res, 200, { ok: true });
   }
-  if (p === '/api/me' && method === 'GET') return send(res, 200, { username: user.username });
+  if (p === '/api/me' && method === 'GET') return send(res, 200, { username: user.username, role: user.role });
+  if (p === '/api/me/password' && method === 'POST') {
+    const body = await readBody(req);
+    if (!crm.checkPassword(typeof body.current === 'string' ? body.current : '', user)) throw new crm.HttpError(400, 'Your current password is wrong');
+    setPassword(user, body.password);
+    save(db);
+    return send(res, 200, { ok: true });
+  }
+
+  // Team logins. Owners only (enforced by roleAllows).
+  if (p === '/api/users' && method === 'GET') return send(res, 200, db.users.map(publicUser));
+  if (p === '/api/users' && method === 'POST') {
+    const body = await readBody(req);
+    const username = cleanUsername(body.username);
+    if (db.users.some(u => u.username === username)) throw new crm.HttpError(409, 'That username is taken');
+    const u = { id: Math.max(0, ...db.users.map(x => x.id)) + 1, username, role: cleanRole(body.role), createdAt: new Date().toISOString() };
+    setPassword(u, body.password);
+    db.users.push(u);
+    save(db);
+    return send(res, 201, publicUser(u));
+  }
+  if ((m = /^\/api\/users\/(\d+)$/.exec(p)) && method === 'PUT') {
+    const u = db.users.find(x => x.id === Number(m[1]));
+    if (!u) throw new crm.HttpError(404, 'Not found');
+    const body = await readBody(req);
+    const role = body.role === undefined ? u.role : cleanRole(body.role);
+    if (u.role === 'owner' && role !== 'owner' && owners(db) <= 1) throw new crm.HttpError(409, 'Keep at least one owner');
+    u.role = role;
+    if (body.password) setPassword(u, body.password);
+    save(db);
+    return send(res, 200, publicUser(u));
+  }
+  if ((m = /^\/api\/users\/(\d+)$/.exec(p)) && method === 'DELETE') {
+    const id = Number(m[1]);
+    const u = db.users.find(x => x.id === id);
+    if (!u) throw new crm.HttpError(404, 'Not found');
+    if (id === user.id) throw new crm.HttpError(409, 'You cannot remove your own account');
+    if (u.role === 'owner' && owners(db) <= 1) throw new crm.HttpError(409, 'Keep at least one owner');
+    db.users = db.users.filter(x => x.id !== id);
+    for (const [k, s] of Object.entries(db.sessions)) if (s.userId === id) delete db.sessions[k];
+    save(db);
+    return send(res, 200, { ok: true });
+  }
+
+  // Backup: the data file as it is stored (encrypted). Restoring it needs the same key file.
+  if (p === '/api/backup' && method === 'GET') {
+    save(db);
+    const bytes = fs.readFileSync(DATA_FILE);
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="hearthside-backup-${crm.today()}.json"`, 'Cache-Control': 'no-store' });
+    return res.end(bytes);
+  }
+  if (p === '/api/restore' && method === 'POST') {
+    const bytes = await readRaw(req, MAX_RESTORE);
+    let restored;
+    try { restored = decodeStored(bytes, readKey()); }
+    catch (err) { throw new crm.HttpError(400, `Not a valid backup: ${err.message}`); }
+    if (!restored || !Array.isArray(restored.users) || !restored.users.length || crm.COLLECTION_NAMES.some(c => !Array.isArray(restored[c]))) {
+      throw new crm.HttpError(400, 'Not a Hearthside backup');
+    }
+    if (fs.existsSync(DATA_FILE)) fs.copyFileSync(DATA_FILE, `${DATA_FILE}.before-restore`);
+    save(normalise(restored));
+    return send(res, 200, { ok: true });
+  }
+
   if (p === '/api/attachments' && method === 'GET') {
     const cid = url.searchParams.get('contactId');
     const list = db.attachments.filter(a => cid === null || a.contactId === Number(cid));
     return send(res, 200, list.slice().reverse());
   }
   if (p === '/api/attachments' && method === 'POST') {
-    const a = crm.cleanAttachment(db, await readBody(req, PHOTO_BODY));
-    const id = ++db.seq.attachments;
-    fs.mkdirSync(ATTACH_DIR, { recursive: true });
-    fs.writeFileSync(path.join(ATTACH_DIR, String(id)), a.bytes, { mode: 0o600 });
-    const meta = { id, name: a.name, mime: a.mime, size: a.bytes.length, contactId: a.contactId, createdAt: new Date().toISOString() };
-    db.attachments.push(meta);
+    const meta = addAttachment(db, crm.cleanAttachment(db, await readBody(req, PHOTO_BODY)));
     save(db);
     return send(res, 201, meta);
   }
   if ((m = /^\/api\/attachments\/(\d+)\/file$/.exec(p)) && method === 'GET') {
     const meta = db.attachments.find(x => x.id === Number(m[1]));
-    const file = meta && path.join(ATTACH_DIR, String(meta.id));
-    if (!meta || !fs.existsSync(file)) throw new crm.HttpError(404, 'Not found');
+    if (!meta || !fs.existsSync(attachmentPath(meta))) throw new crm.HttpError(404, 'Not found');
     res.writeHead(200, { 'Content-Type': meta.mime, 'Cache-Control': 'private, no-store' });
-    return fs.createReadStream(file).pipe(res);
+    return res.end(attachmentBytes(meta));
   }
   if ((m = /^\/api\/attachments\/(\d+)$/.exec(p)) && method === 'DELETE') {
     const idx = db.attachments.findIndex(x => x.id === Number(m[1]));
     if (idx < 0) throw new crm.HttpError(404, 'Not found');
-    fs.rmSync(path.join(ATTACH_DIR, String(db.attachments[idx].id)), { force: true });
+    fs.rmSync(attachmentPath(db.attachments[idx]), { force: true });
     db.attachments.splice(idx, 1);
     save(db);
     return send(res, 200, { ok: true });
@@ -210,9 +404,13 @@ async function api(req, res, url) {
     if (!crm.EMAIL_RE.test(to)) throw new crm.HttpError(400, 'Enter the customer email address');
     if (kind === 'invoice' && rec.status === 'void') throw new crm.HttpError(409, 'Voided invoices cannot be emailed');
     const msg = crm.documentEmail(kind, rec, contact, crm.branding(db));
+    const pdf = documentBytes(db, m[1], rec);
     try {
       const transport = nodemailer.createTransport({ host: smtp.host, port: smtp.port, secure: smtp.secure, auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined });
-      await transport.sendMail({ from: smtp.from, to, subject: msg.subject, html: msg.html, text: msg.text });
+      await transport.sendMail({
+        from: smtp.from, to, subject: msg.subject, html: msg.html, text: msg.text,
+        attachments: [{ filename: `${rec.number}.pdf`, content: pdf, contentType: 'application/pdf' }],
+      });
     } catch (err) {
       throw new crm.HttpError(502, `Email could not be sent: ${err.message}`);
     }
@@ -222,13 +420,21 @@ async function api(req, res, url) {
     save(db);
     return send(res, 200, { ok: true, to });
   }
+  if ((m = /^\/api\/quotes\/(\d+)\/sign$/.exec(p)) && method === 'POST') {
+    const sig = crm.cleanSignature(await readBody(req));
+    const image = parseImage(sig.png);
+    if (!image) throw new crm.HttpError(400, 'Draw the signature first');
+    const now = new Date().toISOString();
+    const q = crm.markSigned(db, Number(m[1]), sig.name, now);
+    const bytes = documentBytes(db, 'quotes', q, { signature: { name: sig.name, date: now.slice(0, 10), image } });
+    q.signedAttachmentId = addAttachment(db, { name: `${q.number} signed.pdf`, mime: 'application/pdf', bytes, contactId: q.contactId }).id;
+    save(db);
+    return send(res, 200, crm.decorate('quotes', q, crm.today()));
+  }
   if (p === '/api/schema' && method === 'GET') return send(res, 200, { collections: crm.COLLECTIONS });
   if (p === '/api/dashboard' && method === 'GET') return send(res, 200, crm.dashboard(db));
   if ((m = /^\/api\/export\/([a-z]+)$/.exec(p)) && method === 'GET') {
-    const from = url.searchParams.get('from') || '0000-01-01';
-    const to = url.searchParams.get('to') || '9999-12-31';
-    const day = /^\d{4}-\d{2}-\d{2}$/;
-    if (!day.test(from) || !day.test(to) || from > to) throw new crm.HttpError(400, 'Give from and to dates (YYYY-MM-DD), from on or before to');
+    const { from, to } = dateRange(url, false);
     const csv = crm.exportCsv(db, m[1], from, to);
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${m[1]}-${from}-to-${to}.csv"`, 'Cache-Control': 'no-store' });
     return res.end(csv);
@@ -236,28 +442,18 @@ async function api(req, res, url) {
   if ((m = /^\/api\/(quotes|invoices)\/(\d+)\/pdf$/.exec(p)) && method === 'GET') {
     const rec = db[m[1]].find(r => r.id === Number(m[2]));
     if (!rec) throw new crm.HttpError(404, 'Not found');
-    const biz = crm.branding(db);
-    const contact = db.contacts.find(c => c.id === rec.contactId) || null;
-    const isQuote = m[1] === 'quotes';
-    const paidCents = isQuote ? undefined : (rec.payments || []).reduce((s, x) => s + x.amountCents, 0);
-    const pdf = documentPdf({
-      title: isQuote ? 'QUOTE' : 'INVOICE', number: rec.number, issueDate: rec.issueDate,
-      dueLabel: isQuote ? 'Valid until' : 'Due', due: isQuote ? rec.validUntil : rec.dueDate,
-      biz, contact, lines: rec.lines, taxRate: rec.taxRate, totals: crm.totals(rec.lines, rec.taxRate),
-      paidCents, notes: rec.notes,
-      // Your uploaded logo if it is PNG or JPEG; otherwise the Hearthside icon. SVG and WebP are not printed.
-      logo: parseImage(biz.logo || fs.readFileSync(path.join(WEB_DIR, 'icon-512.png'))),
-    });
+    const bytes = documentBytes(db, m[1], rec, { contract: url.searchParams.get('contract') === '1' });
     res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${rec.number}.pdf"`, 'Cache-Control': 'no-store' });
-    return res.end(pdf);
+    return res.end(bytes);
   }
   if (p === '/api/pipeline' && method === 'GET') return send(res, 200, crm.pipeline(db, crm.today()));
   if (p === '/api/reports/pl' && method === 'GET') {
-    const from = url.searchParams.get('from') || '';
-    const to = url.searchParams.get('to') || '';
-    const day = /^\d{4}-\d{2}-\d{2}$/;
-    if (!day.test(from) || !day.test(to) || from > to) throw new crm.HttpError(400, 'Give from and to dates (YYYY-MM-DD), from on or before to');
+    const { from, to } = dateRange(url, true);
     return send(res, 200, crm.plStatement(db, from, to));
+  }
+  if (p === '/api/reports/tax' && method === 'GET') {
+    const { from, to } = dateRange(url, true);
+    return send(res, 200, crm.taxSummary(db, from, to));
   }
   if (p === '/api/reports/profit' && method === 'GET') {
     const year = Number(url.searchParams.get('year') || new Date().getFullYear());

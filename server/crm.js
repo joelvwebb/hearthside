@@ -69,8 +69,33 @@ const COLLECTIONS = {
     { name: 'vendor', type: 'text' },
     { name: 'description', type: 'textarea' },
   ] },
+  recurring: { label: 'Recurring invoices', fields: [
+    { name: 'name', type: 'text', required: true },
+    { name: 'contactId', type: 'ref', ref: 'contacts', required: true },
+    { name: 'frequency', type: 'select', options: ['monthly', 'quarterly', 'yearly'], def: 'monthly' },
+    { name: 'nextDate', type: 'date', required: true },
+    { name: 'status', type: 'select', options: ['active', 'paused'], def: 'active' },
+    { name: 'taxRate', type: 'rate' },
+    { name: 'lines', type: 'lines' },
+    { name: 'notes', type: 'textarea' },
+  ] },
 };
 const COLLECTION_NAMES = Object.keys(COLLECTIONS);
+
+// Who may do what. Owner does everything; office runs the business; field works jobs, contacts and scans.
+const ROLES = ['owner', 'office', 'field'];
+const FIELD_READ = /^\/api\/(me|schema|dashboard|pipeline|settings|services|contacts|jobs|projects|expenses|attachments)(\/\d+(\/file)?)?$/;
+const FIELD_WRITE = /^\/api\/(contacts|jobs|projects|expenses|attachments)(\/\d+)?$/;
+function roleAllows(role, method, p) {
+  if (role === 'owner') return true;
+  if (/^\/api\/(users|backup|restore)(\/|$)/.test(p)) return false;
+  if (p === '/api/settings' && method !== 'GET') return false;
+  if (role === 'office') return true;
+  if (p === '/api/logout' || p === '/api/me/password') return true;
+  if (method === 'GET') return FIELD_READ.test(p);
+  if (method === 'DELETE') return /^\/api\/attachments\/\d+$/.test(p);
+  return (method === 'POST' || method === 'PUT') && FIELD_WRITE.test(p);
+}
 
 function newDb() {
   const db = { seq: {}, users: [], sessions: {}, attachments: [] };
@@ -225,6 +250,7 @@ function updateRecord(db, coll, id, input, now = new Date().toISOString()) {
   const idx = db[coll].findIndex(r => r.id === id);
   if (idx < 0) throw new HttpError(404, 'Not found');
   const old = db[coll][idx];
+  if (coll === 'quotes' && old.signedAt) throw new HttpError(409, 'Signed contracts cannot be changed');
   const rec = { ...old, ...cleanRecord(db, coll, input, old), updatedAt: now };
   db[coll][idx] = rec;
   return rec;
@@ -233,6 +259,7 @@ function updateRecord(db, coll, id, input, now = new Date().toISOString()) {
 function deleteRecord(db, coll, id) {
   const idx = db[coll].findIndex(r => r.id === id);
   if (idx < 0) throw new HttpError(404, 'Not found');
+  if (coll === 'quotes' && db[coll][idx].signedAt) throw new HttpError(409, 'Signed contracts cannot be deleted');
   assertNotReferenced(db, coll, id);
   // Issued invoices are kept for the books; void them instead.
   if (coll === 'invoices' && db[coll][idx].status !== 'draft') throw new HttpError(409, 'Void an invoice instead of deleting it');
@@ -263,6 +290,75 @@ function recordPayment(db, invoiceId, input, now = new Date().toISOString()) {
   inv.payments.push({ id: inv.payments.length + 1, date, amountCents, method });
   inv.updatedAt = now;
   return decorate('invoices', inv, today());
+}
+
+// ---------- recurring invoices, contracts, roles, tax ----------
+
+const FREQ_MONTHS = { monthly: 1, quarterly: 3, yearly: 12 };
+const plusDays = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
+
+// Adds months to a YYYY-MM-DD date, keeping the day or the last day of a shorter month.
+function addMonths(day, n) {
+  const [y, m, d] = day.split('-').map(Number);
+  const t = m - 1 + n;
+  const ny = y + Math.floor(t / 12), nm = t % 12;
+  const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(ny, nm, Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+// Creates a draft invoice for each active schedule that is due, then moves it on. Drafts, so you review before sending.
+function advanceRecurring(db, day, now = new Date().toISOString()) {
+  let created = 0;
+  for (const r of db.recurring) {
+    if (r.status !== 'active' || !r.nextDate) continue;
+    for (let guard = 0; r.nextDate <= day && guard < 60; guard++) {
+      createRecord(db, 'invoices', {
+        contactId: r.contactId, issueDate: r.nextDate, dueDate: plusDays(r.nextDate, 30),
+        status: 'draft', taxRate: r.taxRate, lines: r.lines, notes: r.notes,
+      }, now);
+      r.nextDate = addMonths(r.nextDate, FREQ_MONTHS[r.frequency] || 1);
+      r.updatedAt = now;
+      created++;
+    }
+  }
+  return created;
+}
+
+// Sales tax on invoices issued in the period, by month (issue date basis, not drafts or void invoices).
+function taxSummary(db, from, to) {
+  const months = new Map();
+  for (const inv of db.invoices) {
+    if (inv.status !== 'sent' || !inv.issueDate || inv.issueDate < from || inv.issueDate > to) continue;
+    const t = totals(inv.lines, inv.taxRate);
+    const key = inv.issueDate.slice(0, 7);
+    const m = months.get(key) || { period: key, salesCents: 0, taxCents: 0 };
+    m.salesCents += t.subtotalCents;
+    m.taxCents += t.taxCents;
+    months.set(key, m);
+  }
+  const periods = [...months.values()].sort((a, b) => a.period.localeCompare(b.period));
+  const sum = k => periods.reduce((s, p) => s + p[k], 0);
+  return { from, to, periods, salesCents: sum('salesCents'), taxCents: sum('taxCents') };
+}
+
+// Marks a quote accepted and signed. The caller attaches the signed PDF and saves.
+function markSigned(db, quoteId, name, now = new Date().toISOString()) {
+  const q = db.quotes.find(r => r.id === quoteId);
+  if (!q) throw new HttpError(404, 'Quote not found');
+  if (q.status === 'declined') throw new HttpError(409, 'A declined quote cannot be signed');
+  if (q.signedAt) throw new HttpError(409, 'This contract is already signed');
+  Object.assign(q, { status: 'accepted', signedName: name, signedAt: now, updatedAt: now });
+  return q;
+}
+
+// A drawn signature arrives as a PNG data URL. Anything else is refused before it reaches the PDF writer.
+function cleanSignature(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'Expected a JSON object');
+  const name = text(input.name, 'Name', 120);
+  if (!name) throw new HttpError(400, 'Type the name of the person signing');
+  const png = typeof input.signature === 'string' ? input.signature : '';
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(png) || png.length > 300000) throw new HttpError(400, 'Draw the signature first');
+  return { name, png };
 }
 
 // ---------- reports ----------
@@ -392,6 +488,9 @@ const EXPORTS = {
   jobs: { dateOf: r => r.dueDate, header: ['Title', 'Client', 'Status', 'Due date', 'Amount'],
     row: (r, c) => [r.title, c(r.contactId), r.status, r.dueDate, money2(r.amountCents || 0)],
     records: db => db.jobs },
+  tax: { dateOf: r => r.issueDate, header: ['Number', 'Issue date', 'Client', 'Sales', 'Tax rate %', 'Tax collected'],
+    row: (r, c) => [r.number, r.issueDate, c(r.contactId), money2(r.subtotalCents), r.taxRate, money2(r.taxCents)],
+    records: db => db.invoices.filter(i => i.status === 'sent').map(r => decorate('invoices', r, today())) },
   contacts: { dateOf: null, header: ['Name', 'Company', 'Type', 'Email', 'Phone', 'Address'],
     row: r => [r.name, r.company, r.kind, r.email, r.phone, r.address],
     records: db => db.contacts },
@@ -531,4 +630,5 @@ module.exports = {
   listRecords, createRecord, updateRecord, deleteRecord, quoteToInvoice, recordPayment,
   dashboard, profitReport, plStatement, pipeline, exportCsv, toCsv, hashPassword, checkPassword, tokenHash, branding, cleanBranding, smtpPublic, cleanSmtp, documentEmail, EMAIL_RE,
   cleanAttachment, ATTACHMENT_MAX_BYTES,
+  ROLES, roleAllows, advanceRecurring, taxSummary, markSigned, cleanSignature,
 };

@@ -19,7 +19,10 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.Spinner
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -52,7 +55,7 @@ class MainActivity : Activity() {
         screen = FrameLayout(this)
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(nav, LinearLayout.LayoutParams(MATCH, WRAP))
+            addView(HorizontalScrollView(this@MainActivity).apply { addView(nav) }, LinearLayout.LayoutParams(MATCH, WRAP))
             addView(screen, LinearLayout.LayoutParams(MATCH, 0, 1f))
         })
         showSplash()
@@ -203,19 +206,24 @@ class MainActivity : Activity() {
     private fun showSection(name: String) {
         if (!api.signedIn) return showLogin()
         nav.removeAllViews()
-        listOf("home" to "Home", "contacts" to "Contacts", "invoices" to "Invoices", "jobs" to "Jobs", "expenses" to "Expenses").forEach { (key, label) ->
+        val tabs = mutableListOf("home" to "Home", "contacts" to "Contacts", "jobs" to "Jobs", "pipeline" to "Pipeline")
+        if (!api.isField) tabs += listOf("quotes" to "Quotes", "invoices" to "Invoices")
+        tabs += "expenses" to "Expenses"
+        tabs.forEach { (key, label) ->
             nav.addView(Button(this).apply {
                 text = label
                 textSize = 12f
                 isEnabled = key != name
                 setOnClickListener { showSection(key) }
-                layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+                layoutParams = LinearLayout.LayoutParams(WRAP, WRAP)
             })
         }
         when (name) {
             "home" -> showHome()
             "contacts" -> showContacts()
             "invoices" -> showInvoices()
+            "quotes" -> showQuotes()
+            "pipeline" -> showPipeline()
             "jobs" -> showJobs()
             "expenses" -> showExpenses()
         }
@@ -311,10 +319,25 @@ class MainActivity : Activity() {
         load("")
     }
 
+    // Edit a contact. The server replaces the whole record, so the full record goes back with the changes.
     private fun contactDetail(c: JSONObject) {
-        val lines = listOf("kind" to "Type", "company" to "Company", "phone" to "Phone", "email" to "Email", "address" to "Address", "notes" to "Notes")
-            .mapNotNull { (k, label) -> c.optString(k).takeIf { it.isNotBlank() }?.let { "$label: $it" } }
-        AlertDialog.Builder(this).setTitle(c.getString("name")).setMessage(lines.joinToString("\n")).setPositiveButton("OK", null).show()
+        val inputs = listOf("name" to "Name", "company" to "Company", "kind" to "Type: customer, lead or vendor", "phone" to "Phone",
+            "email" to "Email", "address" to "Address", "notes" to "Notes").map { (k, label) ->
+            k to EditText(this).apply {
+                hint = label
+                setText(c.optString(k))
+                if (k == "phone") inputType = InputType.TYPE_CLASS_PHONE
+                if (k == "email") inputType = InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            }
+        }
+        val form = ScrollView(this).apply { addView(column(*inputs.map { it.second }.toTypedArray())) }
+        AlertDialog.Builder(this).setTitle("Edit contact").setView(form)
+            .setPositiveButton("Save") { _, _ ->
+                val body = JSONObject(c.toString())
+                for ((k, et) in inputs) body.put(k, et.text.toString().trim())
+                bg({ api.obj("PUT", "/api/contacts/${c.getInt("id")}", body) }) { showSection("contacts") }
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun contactDialog() {
@@ -380,14 +403,72 @@ class MainActivity : Activity() {
         }
     }
 
+    // Edit a job: title, status, due date, amount and notes. The full record goes back, as the API replaces it.
     private fun jobTapped(job: JSONObject) {
-        val choices: Array<CharSequence> = arrayOf("Mark in progress", "Mark done", "Reopen")
-        val statuses = arrayOf("in_progress", "done", "open")
-        AlertDialog.Builder(this).setTitle(job.getString("title")).setItems(choices) { _, which ->
-            // The API replaces the whole record, so send the full record back with the new status.
-            val body = JSONObject(job.toString()).put("status", statuses[which])
-            bg({ api.obj("PUT", "/api/jobs/${job.getInt("id")}", body) }) { showSection("jobs") }
-        }.setNegativeButton("Cancel", null).show()
+        val statuses = arrayOf("open", "in_progress", "done", "cancelled")
+        val title = EditText(this).apply { hint = "Title"; setText(job.optString("title")) }
+        val status = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, statuses)
+            setSelection(statuses.indexOf(job.optString("status")).coerceAtLeast(0))
+        }
+        val due = EditText(this).apply { hint = "Due date (YYYY-MM-DD)"; setText(job.optString("dueDate")) }
+        val amount = EditText(this).apply {
+            hint = "Amount"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            if (job.optLong("amountCents") > 0) setText(String.format(Locale.US, "%.2f", job.getLong("amountCents") / 100.0))
+        }
+        val notes = EditText(this).apply { hint = "Notes"; setText(job.optString("notes")) }
+        val form = ScrollView(this).apply { addView(column(title, status, due, amount, notes)) }
+        AlertDialog.Builder(this).setTitle("Edit job").setView(form)
+            .setPositiveButton("Save") { _, _ ->
+                val cents = if (amount.text.isBlank()) 0L else Money.parse(amount.text.toString())
+                if (cents == null) { toast("Enter the amount in dollars and cents"); return@setPositiveButton }
+                val body = JSONObject(job.toString()).put("title", title.text.toString().trim())
+                    .put("status", statuses[status.selectedItemPosition]).put("dueDate", due.text.toString().trim())
+                    .put("amountCents", cents).put("notes", notes.text.toString())
+                bg({ api.obj("PUT", "/api/jobs/${job.getInt("id")}", body) }) { showSection("jobs") }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    // ---------- quotes and pipeline ----------
+
+    private fun showQuotes() {
+        bg({ Pair(api.list("quotes"), contactNames(api.list("contacts"))) }) { (quotes, names) ->
+            val rows = quotes.objs().map { q ->
+                val who = names[q.optInt("contactId")] ?: "No client"
+                val signed = if (q.optString("signedAt").isNotBlank()) " · signed" else ""
+                Row("${q.getString("number")} · $who", "${q.getString("status")}$signed · total ${Money.format(q.getLong("totalCents"))}") { quoteTapped(q) }
+            }
+            setScreen(listScreen(text("Tap a quote to change its status or notes. Lines are edited on the web app.", 13f), rows, "No quotes yet."))
+        }
+    }
+
+    private fun quoteTapped(q: JSONObject) {
+        if (q.optString("signedAt").isNotBlank()) { toast("Signed contracts are locked."); return }
+        val statuses = arrayOf("draft", "sent", "accepted", "declined")
+        val status = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, statuses)
+            setSelection(statuses.indexOf(q.optString("status")).coerceAtLeast(0))
+        }
+        val notes = EditText(this).apply { hint = "Notes"; setText(q.optString("notes")) }
+        AlertDialog.Builder(this).setTitle(q.getString("number")).setView(column(status, notes))
+            .setPositiveButton("Save") { _, _ ->
+                val body = JSONObject(q.toString()).put("status", statuses[status.selectedItemPosition]).put("notes", notes.text.toString())
+                bg({ api.obj("PUT", "/api/quotes/${q.getInt("id")}", body) }) { showSection("quotes") }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    // Each stage of the pipeline with the customers in it, as on the web app.
+    private fun showPipeline() {
+        bg({ api.list("pipeline") }) { stages ->
+            val rows = stages.objs().map { st ->
+                val people = st.getJSONArray("contacts").objs()
+                Row("${st.getString("label")} · ${people.size}", people.joinToString(", ") { it.getString("name") }.ifBlank { "Nobody here yet" }) {}
+            }
+            setScreen(listScreen(text("Customers at the furthest step reached.", 13f), rows, "No stages."))
+        }
     }
 
     // ---------- expenses ----------

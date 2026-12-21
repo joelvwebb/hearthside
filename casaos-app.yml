@@ -17,6 +17,9 @@ services:
       - type: bind
         source: /DATA/AppData/business-crm/data
         target: /data
+      - type: bind
+        source: /DATA/AppData/business-crm/keys
+        target: /keys
     x-casaos:
       ports:
         - container: "18792"
@@ -25,7 +28,10 @@ services:
       volumes:
         - container: /data
           description:
-            en_us: CRM database (crm.json). Back this folder up.
+            en_us: CRM database (crm.json, encrypted). Back this folder up.
+        - container: /keys
+          description:
+            en_us: Encryption key for the database. Keep a copy somewhere safe.
 x-casaos:
   # The dashboard loads this image from the server itself. Change the address to your CasaOS server's LAN IP.
   icon: http://192.168.0.102:18792/icon-512.png

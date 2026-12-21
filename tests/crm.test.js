@@ -7,6 +7,7 @@ const fs = require('node:fs');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-test-'));
 process.env.DATA_FILE = path.join(tmp, 'crm.json');
+process.env.KEY_FILE = path.join(tmp, 'keys', 'crm.key');
 const crm = require('../server/crm');
 const { server } = require('../server/server');
 
@@ -288,4 +289,108 @@ test('PDF writer escapes brackets and keeps a valid cross-reference table', () =
   assert.ok(text.includes('(Shop \\(Main\\))'));
   const start = Number(text.match(/startxref\n(\d+)/)[1]);
   assert.equal(text.slice(start, start + 4), 'xref');
+});
+
+test('roles: owner does everything, office runs the business, field works jobs and scans', () => {
+  assert.equal(crm.roleAllows('owner', 'PUT', '/api/settings'), true);
+  assert.equal(crm.roleAllows('office', 'PUT', '/api/settings'), false);
+  assert.equal(crm.roleAllows('office', 'GET', '/api/settings'), true);
+  assert.equal(crm.roleAllows('office', 'POST', '/api/invoices/1/payments'), true);
+  assert.equal(crm.roleAllows('office', 'GET', '/api/users'), false);
+  assert.equal(crm.roleAllows('field', 'GET', '/api/quotes'), false);
+  assert.equal(crm.roleAllows('field', 'POST', '/api/jobs'), true);
+  assert.equal(crm.roleAllows('field', 'DELETE', '/api/jobs/3'), false);
+  assert.equal(crm.roleAllows('field', 'DELETE', '/api/attachments/3'), true);
+  assert.equal(crm.roleAllows('field', 'POST', '/api/me/password'), true);
+});
+
+test('recurring invoices make drafts when due and move the next date on', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Ann' }, NOW);
+  crm.createRecord(db, 'recurring', { name: 'Maintenance', contactId: c.id, frequency: 'monthly', nextDate: '2026-01-31', taxRate: 10,
+    lines: [{ description: 'Visit', qty: 1, unitCents: 5000 }] }, NOW);
+  assert.equal(crm.advanceRecurring(db, '2026-01-30', NOW), 0);
+  // 31 January is clamped to 28 February: a known limit of month-end dates.
+  assert.equal(crm.advanceRecurring(db, '2026-03-01', NOW), 2);
+  assert.deepEqual(db.invoices.map(i => i.issueDate), ['2026-01-31', '2026-02-28']);
+  assert.ok(db.invoices.every(i => i.status === 'draft' && i.dueDate));
+  assert.equal(db.recurring[0].nextDate, '2026-03-28');
+});
+
+test('tax summary counts issued invoices by month, not drafts or void ones', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Ann' }, NOW);
+  const mk = (issueDate, status, unitCents) => crm.createRecord(db, 'invoices',
+    { contactId: c.id, issueDate, status, taxRate: 10, lines: [{ description: 'x', qty: 1, unitCents }] }, NOW);
+  mk('2026-02-05', 'sent', 10000);
+  mk('2026-02-20', 'sent', 5000);
+  mk('2026-03-01', 'draft', 9999);
+  mk('2026-03-02', 'void', 9999);
+  const t = crm.taxSummary(db, '2026-01-01', '2026-12-31');
+  assert.deepEqual(t.periods, [{ period: '2026-02', salesCents: 15000, taxCents: 1500 }]);
+  assert.equal(t.taxCents, 1500);
+});
+
+test('contracts: declined quotes cannot be signed, signed ones are locked, signatures must be PNG', () => {
+  const db = crm.newDb();
+  const c = crm.createRecord(db, 'contacts', { name: 'Ann' }, NOW);
+  const declined = crm.createRecord(db, 'quotes', { contactId: c.id, status: 'declined', lines: [] }, NOW);
+  assert.throws(() => crm.markSigned(db, declined.id, 'Ann', NOW), /declined/);
+  const q = crm.createRecord(db, 'quotes', { contactId: c.id, status: 'sent', lines: [] }, NOW);
+  crm.markSigned(db, q.id, 'Ann Smith', NOW);
+  assert.equal(q.status, 'accepted');
+  assert.throws(() => crm.updateRecord(db, 'quotes', q.id, { contactId: c.id, status: 'draft' }, NOW), /cannot be changed/);
+  assert.throws(() => crm.deleteRecord(db, 'quotes', q.id), /cannot be deleted/);
+  assert.throws(() => crm.markSigned(db, q.id, 'Ann', NOW), /already signed/);
+  assert.throws(() => crm.cleanSignature({ name: 'Ann', signature: 'data:image/svg+xml;base64,PHN2Zy8+' }), /Draw the signature/);
+  assert.equal(crm.cleanSignature({ name: ' Ann ', signature: 'data:image/png;base64,iVBORw0KGgo=' }).name, 'Ann');
+});
+
+test('http: roles, team logins, signed contract, backup and restore', async () => {
+  const owner = (await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' })).body.token;
+  assert.equal((await call('POST', '/api/users', { username: 'office1', password: 'office password 1', role: 'office' }, owner)).status, 201);
+  assert.equal((await call('POST', '/api/users', { username: 'office1', password: 'office password 1', role: 'field' }, owner)).status, 409);
+  const field = await call('POST', '/api/users', { username: 'fielder', password: 'field password 1', role: 'field' }, owner);
+  assert.equal(field.status, 201);
+  const fieldTok = (await call('POST', '/api/login', { username: 'fielder', password: 'field password 1' })).body.token;
+  assert.equal((await call('GET', '/api/quotes', undefined, fieldTok)).status, 403);
+  assert.equal((await call('GET', '/api/me', undefined, fieldTok)).body.role, 'field');
+
+  const ann = await call('POST', '/api/contacts', { name: 'Ann Smith', email: 'ann@example.com' }, owner);
+  const quote = await call('POST', '/api/quotes', { contactId: ann.body.id, taxRate: 0, lines: [{ description: 'Fix', qty: 1, unitCents: 10000 }] }, owner);
+  const iconB64 = fs.readFileSync(path.join(__dirname, '..', 'web', 'icon-512.png')).toString('base64');
+  const signed = await call('POST', `/api/quotes/${quote.body.id}/sign`, { name: 'Ann Smith', signature: `data:image/png;base64,${iconB64}` }, owner);
+  assert.equal(signed.status, 200);
+  assert.equal(signed.body.status, 'accepted');
+  const pdf = Buffer.from(await (await fetch(`${base}/api/quotes/${quote.body.id}/pdf`, { headers: { Authorization: `Bearer ${owner}` } })).arrayBuffer());
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+  assert.equal((await call('PUT', `/api/quotes/${quote.body.id}`, { contactId: ann.body.id, status: 'draft', lines: [] }, owner)).status, 409);
+
+  const backup = Buffer.from(await (await fetch(`${base}/api/backup`, { headers: { Authorization: `Bearer ${owner}` } })).arrayBuffer());
+  assert.equal(backup.toString().includes('Ann Smith'), false, 'backup is encrypted');
+  assert.equal((await fetch(`${base}/api/backup`, { headers: { Authorization: `Bearer ${fieldTok}` } })).status, 403);
+
+  const ownerId = (await call('GET', '/api/users', undefined, owner)).body.find(u => u.username === 'owner').id;
+  assert.equal((await call('DELETE', `/api/users/${ownerId}`, undefined, owner)).status, 409);
+  assert.equal((await call('DELETE', `/api/users/${field.body.id}`, undefined, owner)).status, 200);
+  assert.equal((await call('GET', '/api/me', undefined, fieldTok)).status, 401);
+
+  const restored = await fetch(`${base}/api/restore`, { method: 'POST', headers: { Authorization: `Bearer ${owner}` }, body: backup });
+  assert.equal(restored.status, 200);
+  assert.equal((await call('GET', '/api/me', undefined, fieldTok)).body.role, 'field');
+  assert.equal((await fetch(`${base}/api/restore`, { method: 'POST', headers: { Authorization: `Bearer ${owner}` }, body: '{"hello":1}' })).status, 400);
+});
+
+test('the data file is encrypted, and a wrong key file is refused', () => {
+  const srv = require('../server/server');
+  const db = crm.newDb();
+  crm.createRecord(db, 'contacts', { name: 'Secret Person' }, NOW);
+  srv.save(db);
+  assert.equal(fs.readFileSync(process.env.DATA_FILE, 'utf8').includes('Secret Person'), false);
+  assert.equal(srv.load().contacts[0].name, 'Secret Person');
+  const real = fs.readFileSync(process.env.KEY_FILE, 'utf8');
+  fs.writeFileSync(process.env.KEY_FILE, `${Buffer.alloc(32, 7).toString('base64')}\n`);
+  assert.throws(() => srv.load(), /does not match/);
+  fs.writeFileSync(process.env.KEY_FILE, real);
+  assert.equal(srv.load().contacts[0].name, 'Secret Person');
 });

@@ -13,13 +13,18 @@ const ICONS = {
   invoices: 'M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6',
   expenses: 'M3 7h18v12H3zM3 11h18M7 15h3',
   services: 'M3 12l9-9h8v8l-9 9zM16 7h.01',
+  recurring: 'M4 12a8 8 0 0 1 14-5M20 12a8 8 0 0 1-14 5M18 3v4h-4M6 21v-4h4',
+  scans: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3',
   reports: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 12h2M18 12h2M12 4v2M12 18v2',
 };
 const SECTIONS = [
   ['dashboard', 'Dashboard'], ['contacts', 'Contacts'], ['pipeline', 'Pipeline'], ['jobs', 'Jobs'], ['projects', 'Projects'],
-  ['services', 'Services'], ['quotes', 'Quotes'], ['invoices', 'Invoices'], ['expenses', 'Expenses'], ['reports', 'Reports'],
+  ['services', 'Services'], ['quotes', 'Quotes'], ['invoices', 'Invoices'], ['recurring', 'Recurring'], ['expenses', 'Expenses'],
+  ['scans', 'Scans'], ['reports', 'Reports'],
 ];
+// What a field login can open (the server enforces this too; this only tidies the menu).
+const FIELD_SECTIONS = ['dashboard', 'contacts', 'pipeline', 'jobs', 'projects', 'expenses', 'scans'];
 const COLUMNS = {
   contacts: [['name', 'Name'], ['company', 'Company'], ['kind', 'Type'], ['email', 'Email'], ['phone', 'Phone']],
   projects: [['name', 'Name'], ['contactId', 'Client'], ['status', 'Status'], ['tasks', 'Tasks']],
@@ -27,15 +32,17 @@ const COLUMNS = {
   invoices: [['number', 'Number'], ['contactId', 'Client'], ['state', 'Status'], ['dueDate', 'Due'], ['balanceCents', 'Balance due']],
   expenses: [['date', 'Date'], ['category', 'Category'], ['vendor', 'Vendor'], ['amountCents', 'Amount']],
   services: [['name', 'Name'], ['unit', 'Unit'], ['unitCents', 'Price']],
+  recurring: [['name', 'Name'], ['contactId', 'Client'], ['frequency', 'Every'], ['nextDate', 'Next invoice'], ['status', 'Status']],
 };
 const LABEL = {
   contacts: r => r.name + (r.company ? ` (${r.company})` : ''),
-  projects: r => r.name, jobs: r => r.title, quotes: r => r.number, invoices: r => r.number,
+  projects: r => r.name, jobs: r => r.title, quotes: r => r.number, invoices: r => r.number, recurring: r => r.name,
 };
 
 let schema = null;
 let token = localStorage.getItem('crmToken');
 const cache = {};
+let me = null; // { username, role } for the signed-in user
 
 const $ = (s, el = document) => el.querySelector(s);
 const money = c => (c == null ? '' : new Intl.NumberFormat(undefined, { style: 'currency', currency: CURRENCY }).format(c / 100));
@@ -144,7 +151,7 @@ async function renderAuth(st) {
       e.preventDefault(); err.textContent = '';
       try {
         const out = await api('POST', st.configured ? '/api/login' : '/api/setup', { username: user.value, password: pass.value });
-        token = out.token; localStorage.setItem('crmToken', token);
+        token = out.token; localStorage.setItem('crmToken', token); me = null;
         location.hash = '#/dashboard'; render();
       } catch (ex) { err.textContent = ex.message; }
     },
@@ -193,7 +200,18 @@ function jobsTable(list) {
       h('td', { class: 'num' }, j.amountCents ? money(j.amountCents) : ''))))));
 }
 
+// Field workers see their jobs and the pipeline; quotes, invoices and reports belong to the office.
+async function viewFieldHome(main) {
+  const [jobs, pipe] = await Promise.all([api('GET', '/api/jobs'), api('GET', '/api/pipeline'), refList('contacts')]);
+  const open = jobs.filter(j => j.status === 'open' || j.status === 'in_progress');
+  main.replaceChildren(
+    h('section', { class: 'card' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Open jobs')),
+      open.length ? jobsTable(open) : h('p', { class: 'muted' }, 'No open jobs.')),
+    h('section', { class: 'card' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Pipeline')), pipelineDonut(pipe)));
+}
+
 async function viewDashboard(main) {
+  if (me && me.role === 'field') return viewFieldHome(main);
   const now = new Date(), year = now.getFullYear(), m = now.getMonth();
   const [d, r, jobs, pipe, invoices] = await Promise.all([
     api('GET', '/api/dashboard'), api('GET', `/api/reports/profit?year=${year}`), api('GET', '/api/jobs'), refList('contacts'),
@@ -274,11 +292,11 @@ async function downloadExport(kind, from, to) {
 }
 
 // Downloads a quote or invoice as a PDF (the browser can print it from there).
-async function downloadPdf(coll, rec) {
-  const res = await fetch(`/api/${coll}/${rec.id}/pdf`, { headers: { Authorization: `Bearer ${token}` } });
+async function downloadPdf(coll, rec, query = '') {
+  const res = await fetch(`/api/${coll}/${rec.id}/pdf${query}`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(`PDF failed (${res.status})`);
   const url = URL.createObjectURL(await res.blob());
-  const a = h('a', { href: url, download: `${rec.number}.pdf` });
+  const a = h('a', { href: url, download: `${rec.number}${query ? '-contract' : ''}.pdf` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -289,7 +307,7 @@ function exportsView(box) {
   const from = h('input', { type: 'date', value: `${today.slice(0, 4)}-01-01` });
   const to = h('input', { type: 'date', value: today });
   const err = h('p', { class: 'error' });
-  const kinds = [['invoices', 'Invoices'], ['quotes', 'Quotes'], ['payments', 'Payments received'], ['expenses', 'Expenses'], ['jobs', 'Jobs'], ['contacts', 'Contacts']];
+  const kinds = [['invoices', 'Invoices'], ['quotes', 'Quotes'], ['payments', 'Payments received'], ['tax', 'Tax collected'], ['expenses', 'Expenses'], ['jobs', 'Jobs'], ['contacts', 'Contacts']];
   box.append(h('h2', { class: 'section' }, 'Export to CSV'),
     h('div', { class: 'toolbar' }, h('label', { class: 'inline-label' }, h('span', {}, 'From')), from,
       h('label', { class: 'inline-label' }, h('span', {}, 'To')), to),
@@ -328,6 +346,32 @@ async function plStatementView(box) {
   await show();
 }
 
+// Sales tax by month, from the invoices issued in the chosen dates.
+async function taxView(box) {
+  const today = todayIso();
+  const from = h('input', { type: 'date', value: `${today.slice(0, 4)}-01-01` });
+  const to = h('input', { type: 'date', value: today });
+  const out = h('div', {});
+  async function show() {
+    try {
+      const r = await api('GET', `/api/reports/tax?from=${from.value}&to=${to.value}`);
+      out.replaceChildren(
+        h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Month'), h('th', { class: 'num' }, 'Sales'), h('th', { class: 'num' }, 'Tax collected'))),
+          h('tbody', {}, r.periods.map(p => h('tr', {}, h('td', {}, p.period), h('td', { class: 'num' }, money(p.salesCents)), h('td', { class: 'num' }, money(p.taxCents))))),
+          h('tfoot', {}, h('tr', {}, h('th', {}, 'Total'), h('th', { class: 'num' }, money(r.salesCents)), h('th', { class: 'num' }, money(r.taxCents)))))),
+        r.periods.length ? '' : h('p', { class: 'muted' }, 'No tax collected in these dates.'));
+    } catch (e) { out.replaceChildren(h('p', { class: 'error' }, e.message)); }
+  }
+  from.addEventListener('change', show);
+  to.addEventListener('change', show);
+  box.append(h('h2', { class: 'section' }, 'Tax collected'),
+    h('p', { class: 'muted' }, 'Tax on invoices you have issued, by the month they were issued. Drafts and void invoices are left out.'),
+    h('div', { class: 'toolbar' }, h('label', { class: 'inline-label' }, h('span', {}, 'From')), from,
+      h('label', { class: 'inline-label' }, h('span', {}, 'To')), to), out);
+  await show();
+}
+
 async function viewReports(main) {
   const year = new Date().getFullYear();
   const body = h('div');
@@ -354,6 +398,7 @@ async function viewReports(main) {
   main.replaceChildren(h('h2', {}, 'Monthly profit'), h('div', { class: 'toolbar' }, h('label', { class: 'inline-label' }, h('span', {}, 'Year')), yearIn), body, box);
   await load(year);
   await plStatementView(box);
+  await taxView(box);
   exportsView(box);
 }
 
@@ -425,10 +470,80 @@ async function viewPipeline(main) {
         h('span', { class: 'muted' }, c.company || 'No company')))))));
 }
 
+// ---------- scans: photos and PDFs stored for customers ----------
+
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('Could not read that file'));
+    r.readAsDataURL(file);
+  });
+}
+
+// Files are fetched with the token, so they come back as a Blob.
+async function attachmentBlob(a) {
+  const res = await fetch(`/api/attachments/${a.id}/file`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`Could not open ${a.name} (${res.status})`);
+  return res.blob();
+}
+
+function scanCard(a) {
+  const thumb = h('div', { class: 'scan-thumb' }, a.mime === 'application/pdf' ? h('span', { class: 'pdf-badge' }, 'PDF') : h('span', { class: 'muted' }, 'Loading…'));
+  if (a.mime !== 'application/pdf') {
+    attachmentBlob(a).then(b => readAsDataUrl(b)).then(src => thumb.replaceChildren(h('img', { src, alt: a.name })))
+      .catch(() => thumb.replaceChildren(h('span', { class: 'muted' }, 'Preview unavailable')));
+  }
+  return h('article', { class: 'scan-card card' },
+    thumb,
+    h('strong', {}, a.name),
+    h('span', { class: 'muted' }, `${refName('contacts', a.contactId) || 'No client'} · ${a.createdAt.slice(0, 10)}`),
+    h('div', { class: 'line-actions' },
+      h('button', { type: 'button', class: 'ghost', onclick: async () => {
+        try {
+          const url = URL.createObjectURL(await attachmentBlob(a));
+          const link = h('a', { href: url, download: a.name });
+          document.body.append(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (ex) { alert(ex.message); }
+      } }, 'Open'),
+      h('button', { type: 'button', class: 'danger', onclick: async () => {
+        if (!confirm(`Delete ${a.name}? This cannot be undone.`)) return;
+        try { await api('DELETE', `/api/attachments/${a.id}`); render(); } catch (ex) { alert(ex.message); }
+      } }, 'Delete')));
+}
+
+async function viewScans(main) {
+  const [files, contacts] = await Promise.all([api('GET', '/api/attachments'), refList('contacts')]);
+  const file = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,application/pdf' });
+  const who = h('select', {}, h('option', { value: '' }, 'No client'),
+    contacts.map(c => h('option', { value: c.id }, LABEL.contacts(c))));
+  const err = h('p', { class: 'error' });
+  const upload = h('button', { type: 'button', onclick: async () => {
+    err.textContent = '';
+    const f = file.files[0];
+    if (!f) { err.textContent = 'Choose a file first.'; return; }
+    if (f.size > 6 * 1024 * 1024) { err.textContent = 'Files must be under 6 MB.'; return; }
+    try {
+      const dataUrl = await readAsDataUrl(f);
+      await api('POST', '/api/attachments', { name: f.name, mime: f.type, data: dataUrl.split(',')[1], contactId: who.value ? Number(who.value) : null });
+      render();
+    } catch (ex) { err.textContent = ex.message; }
+  } }, 'Upload');
+  main.replaceChildren(
+    h('section', { class: 'card' }, h('h2', {}, 'Add a scan'),
+      h('p', { class: 'hint' }, 'JPEG, PNG or WebP photos and scans, up to 6 MB. Choose the client it belongs to, if any.'),
+      h('div', { class: 'toolbar' }, file, who, upload), err),
+    files.length
+      ? h('div', { class: 'scan-grid' }, files.map(scanCard))
+      : h('p', { class: 'muted' }, 'No scans yet. Add one above, or take a photo on the Android app.'));
+}
+
 // ---------- settings ----------
 
 async function viewSettings(main) {
   const b = await api('GET', '/api/settings');
+  if (!me) me = await api('GET', '/api/me');
   const sm = b.smtp || {};
   let logo = b.logo;
   const err = h('p', { class: 'error' });
@@ -508,6 +623,108 @@ async function viewSettings(main) {
         h('label', { class: 'check' }, smtpSecure, h('span', { class: 'check-text' }, 'Use TLS from the start (port 465)'))),
       h('p', { class: 'hint' }, 'Leave the server blank to turn email off.')),
     h('div', { class: 'settings-foot' }, err, ok, save));
+  if (me.role !== 'owner') {
+    main.querySelectorAll('input, select, textarea, button').forEach(el => { el.disabled = true; });
+    main.prepend(h('p', { class: 'hint' }, 'Only the owner can change these settings.'));
+  }
+  main.append(passwordCard());
+  if (me.role === 'owner') main.append(await teamCard(), backupCard());
+}
+
+function passwordCard() {
+  const cur = h('input', { type: 'password', autocomplete: 'current-password' });
+  const nw = h('input', { type: 'password', autocomplete: 'new-password', minLength: 10 });
+  const err = h('p', { class: 'error' });
+  const ok = h('p', { class: 'ok' });
+  return h('section', { class: 'card settings section' },
+    h('h2', {}, 'Your password'),
+    h('div', { class: 'form-grid' },
+      h('label', {}, h('span', {}, 'Current password'), cur),
+      h('label', {}, h('span', {}, 'New password (at least 10 characters)'), nw)),
+    h('div', { class: 'settings-foot' }, err, ok, h('button', { type: 'button', onclick: async () => {
+      err.textContent = ''; ok.textContent = '';
+      try {
+        await api('POST', '/api/me/password', { current: cur.value, password: nw.value });
+        cur.value = ''; nw.value = ''; ok.textContent = 'Password changed.';
+      } catch (ex) { err.textContent = ex.message; }
+    } }, 'Change password')));
+}
+
+// Owners add, change and remove logins. Roles: owner, office, field.
+async function teamCard() {
+  const users = await api('GET', '/api/users');
+  const err = h('p', { class: 'error' });
+  const roleOf = (r, sel) => h('select', {}, ['owner', 'office', 'field'].map(x => h('option', { value: x, selected: x === sel }, x)));
+  const rows = users.map(u => {
+    const role = roleOf(null, u.role);
+    role.addEventListener('change', async () => {
+      err.textContent = '';
+      try { await api('PUT', `/api/users/${u.id}`, { role: role.value }); }
+      catch (ex) { err.textContent = ex.message; role.value = u.role; }
+    });
+    const del = h('button', { type: 'button', class: 'danger', onclick: async () => {
+      if (!confirm(`Remove ${u.username}? They will be signed out.`)) return;
+      err.textContent = '';
+      try { await api('DELETE', `/api/users/${u.id}`); render(); } catch (ex) { err.textContent = ex.message; }
+    } }, 'Remove');
+    return h('tr', {}, h('td', {}, u.username + (u.username === me.username ? ' (you)' : '')), h('td', {}, role), h('td', {}, u.username === me.username ? '' : del));
+  });
+  const nu = h('input', { autocomplete: 'off' });
+  const np = h('input', { type: 'password', autocomplete: 'new-password', minLength: 10 });
+  const nr = roleOf(null, 'field');
+  return h('section', { class: 'card settings section' },
+    h('h2', {}, 'Team'),
+    h('p', { class: 'hint' }, 'Owner: everything. Office: customers, quotes, invoices, payments and reports. Field: contacts, jobs, expenses and scans only.'),
+    h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, rows))),
+    h('h3', {}, 'Add a person'),
+    h('div', { class: 'form-grid' },
+      h('label', {}, h('span', {}, 'Username'), nu),
+      h('label', {}, h('span', {}, 'Starting password (at least 10 characters)'), np),
+      h('label', {}, h('span', {}, 'Role'), nr)),
+    h('div', { class: 'settings-foot' }, err, h('button', { type: 'button', onclick: async () => {
+      err.textContent = '';
+      try {
+        await api('POST', '/api/users', { username: nu.value.trim(), password: np.value, role: nr.value });
+        render();
+      } catch (ex) { err.textContent = ex.message; }
+    } }, 'Add person')));
+}
+
+// Downloads the encrypted data file. Restoring replaces everything, so it asks first.
+function backupCard() {
+  const err = h('p', { class: 'error' });
+  const file = h('input', { type: 'file', accept: '.json,application/json' });
+  return h('section', { class: 'card settings section' },
+    h('h2', {}, 'Backup and restore'),
+    h('p', { class: 'hint' }, 'The backup is your data file, encrypted. It restores on this server with the key file already here. Scanned files are not in it: copy the attachments folder next to the data file too.'),
+    h('div', { class: 'toolbar' }, h('button', { type: 'button', class: 'ghost', onclick: async () => {
+      err.textContent = '';
+      try {
+        const res = await fetch('/api/backup', { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok) throw new Error(`Backup failed (${res.status})`);
+        const url = URL.createObjectURL(await res.blob());
+        const a = h('a', { href: url, download: `hearthside-backup-${todayIso()}.json` });
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (ex) { err.textContent = ex.message; }
+    } }, 'Download backup')),
+    h('h3', {}, 'Restore from a backup'),
+    h('p', { class: 'hint' }, 'Replaces all current data. The current data file is kept beside it first, as a copy.'),
+    file,
+    h('div', { class: 'settings-foot' }, err, h('button', { type: 'button', class: 'danger', onclick: async () => {
+      err.textContent = '';
+      const f = file.files[0];
+      if (!f) { err.textContent = 'Choose a backup file first.'; return; }
+      if (!confirm('Replace all current data with this backup?')) return;
+      try {
+        const res = await fetch('/api/restore', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' }, body: f });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Restore failed (${res.status})`);
+        token = null; localStorage.removeItem('crmToken'); me = null;
+        alert('Restored. Please sign in again.');
+        location.hash = ''; render();
+      } catch (ex) { err.textContent = ex.message; }
+    } }, 'Restore backup')));
 }
 
 // ---------- forms ----------
@@ -668,6 +885,13 @@ async function openForm(coll, rec) {
   if (rec && (coll === 'quotes' || coll === 'invoices')) {
     foot.unshift(h('button', { type: 'button', class: 'ghost', onclick: () => downloadPdf(coll, rec).catch(e => alert(e.message)) }, 'Download PDF'));
   }
+  if (rec && coll === 'quotes' && !rec.signedAt) {
+    foot.unshift(h('button', { type: 'button', class: 'ghost', onclick: () => downloadPdf(coll, rec, '?contract=1').catch(e => alert(e.message)) }, 'Download contract'));
+    if (rec.status !== 'declined') foot.unshift(h('button', { type: 'button', onclick: () => signDialog(rec) }, 'Sign as contract'));
+  }
+  if (rec && coll === 'quotes' && rec.signedAt) {
+    extras.append(h('p', { class: 'ok' }, `Signed by ${rec.signedName} on ${rec.signedAt.slice(0, 10)}. The signed copy is in Scans.`));
+  }
   if (rec && (coll === 'quotes' || (coll === 'invoices' && rec.status !== 'void'))) {
     foot.unshift(h('button', { type: 'button', class: 'ghost', onclick: async () => {
       const c = (cache.contacts || []).find(x => x.id === rec.contactId);
@@ -694,14 +918,73 @@ async function openForm(coll, rec) {
   foot.push(h('button', { type: 'button', onclick: () => form.requestSubmit() }, 'Save'));
 
   const title = rec ? `${def.label.replace(/s$/, '')} ${LABEL[coll] ? LABEL[coll](rec) : rec.id}` : `New ${def.label.toLowerCase().replace(/s$/, '')}`;
-  openModal(title, [form, extras], foot);
+  // A signed contract is locked: it can be read and downloaded, not changed.
+  if (rec && rec.signedAt) {
+    form.querySelectorAll('input, select, textarea').forEach(el => { el.disabled = true; });
+    openModal(title, [form, extras], foot.filter(x => !(x.tagName === 'BUTTON' && ['Save', 'Delete'].includes(x.textContent))));
+  } else {
+    openModal(title, [form, extras], foot);
+  }
   updateTotals();
+}
+
+// A drawn signature, kept as a white PNG so it prints the same in either theme.
+function signaturePad() {
+  const W = 520, H = 180, INK = '#1B1D2A';
+  const canvas = h('canvas', { width: W, height: H, class: 'sig', role: 'img', 'aria-label': 'Signature pad' });
+  const ctx = canvas.getContext('2d');
+  let down = false, drawn = false, last = null;
+  const reset = () => {
+    ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    drawn = false;
+  };
+  reset();
+  const at = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height }; };
+  canvas.addEventListener('pointerdown', e => { down = true; last = at(e); canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => {
+    if (!down) return;
+    const p = at(e);
+    ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+    last = p; drawn = true;
+  });
+  const up = () => { down = false; };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  return { el: canvas, drawn: () => drawn, clear: reset, png: () => canvas.toDataURL('image/png') };
+}
+
+function signDialog(rec) {
+  const pad = signaturePad();
+  const c = (cache.contacts || []).find(x => x.id === rec.contactId);
+  const name = h('input', { value: c ? c.name : '', placeholder: 'Full name', maxLength: 120 });
+  const err = h('p', { class: 'error' });
+  openModal(`Sign ${rec.number}`,
+    h('div', {},
+      h('p', { class: 'muted' }, 'The person signing types their name and draws their signature. Signing accepts the quote and keeps a signed PDF in Scans.'),
+      h('label', {}, h('span', {}, 'Name of the person signing'), name),
+      h('div', { class: 'hint section' }, 'Signature'),
+      pad.el,
+      h('div', { class: 'line-actions' }, h('button', { type: 'button', class: 'ghost', onclick: () => pad.clear() }, 'Clear')),
+      err),
+    [
+      h('button', { type: 'button', class: 'ghost', onclick: () => $('#dlg').close() }, 'Cancel'),
+      h('button', { type: 'button', onclick: async () => {
+        err.textContent = '';
+        if (!pad.drawn()) { err.textContent = 'Draw the signature first.'; return; }
+        try {
+          await api('POST', `/api/quotes/${rec.id}/sign`, { name: name.value.trim(), signature: pad.png() });
+          $('#dlg').close(); cache.quotes = undefined; render();
+        } catch (ex) { err.textContent = ex.message; }
+      } }, 'Sign and accept'),
+    ]);
 }
 
 // ---------- shell ----------
 
 function renderNav(active) {
-  $('#nav').replaceChildren(...SECTIONS.map(([key, label]) => h('button', {
+  const visible = SECTIONS.filter(([k]) => !me || me.role !== 'field' || FIELD_SECTIONS.includes(k));
+  $('#nav').replaceChildren(...visible.map(([key, label]) => h('button', {
     type: 'button', class: `nav-item${key === active ? ' active' : ''}`, onclick: () => { location.hash = `#/${key}`; },
   }, svgIcon(key), label)));
   const sb = $('#nav-settings');
@@ -719,6 +1002,7 @@ async function render() {
   }
   $('#auth').hidden = true;
   $('#shell').hidden = false;
+  if (!me) { try { me = await api('GET', '/api/me'); } catch (e) { $('#main').replaceChildren(h('p', { class: 'error' }, e.message)); return; } }
   const section = (location.hash.replace(/^#\//, '') || 'dashboard').split('/')[0];
   renderNav(section);
   const found = SECTIONS.find(([k]) => k === section);
@@ -727,7 +1011,9 @@ async function render() {
   main.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   try {
     if (!schema) schema = (await api('GET', '/api/schema')).collections;
+    if (me.role === 'field' && !FIELD_SECTIONS.includes(section) && section !== 'settings') throw new Error('Your role cannot open this page.');
     if (section === 'dashboard') await viewDashboard(main);
+    else if (section === 'scans') await viewScans(main);
     else if (section === 'reports') await viewReports(main);
     else if (section === 'jobs') await viewBoard(main);
     else if (section === 'pipeline') await viewPipeline(main);
@@ -743,7 +1029,7 @@ async function render() {
 $('#theme').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('#logout').addEventListener('click', async () => {
   try { await api('POST', '/api/logout'); } catch { /* already signed out */ }
-  token = null; localStorage.removeItem('crmToken'); schema = null;
+  token = null; localStorage.removeItem('crmToken'); schema = null; me = null;
   Object.keys(cache).forEach(k => delete cache[k]);
   location.hash = ''; render();
 });

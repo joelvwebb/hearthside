@@ -30,6 +30,12 @@ class Api(context: Context) {
 
     val signedIn: Boolean get() = !token.isNullOrEmpty()
 
+    // Owner, office or field. The server enforces it; the app uses it to hide screens a field login cannot open.
+    var role: String
+        get() = prefs.getString("role", "") ?: ""
+        set(v) { prefs.edit().putString("role", v).apply() }
+    val isField: Boolean get() = role == "field"
+
     // Returns a JSONObject or JSONArray, depending on the endpoint.
     fun call(method: String, path: String, body: Any? = null): Any {
         val conn = URL(baseUrl + path).openConnection() as HttpURLConnection
@@ -71,10 +77,12 @@ class Api(context: Context) {
         baseUrl = normalise(url)
         val body = JSONObject().put("username", username).put("password", password)
         token = obj("POST", "/api/login", body).getString("token")
+        role = obj("GET", "/api/me").getString("role")
     }
 
     fun signOut() {
         if (signedIn) runCatching { obj("POST", "/api/logout") }
         token = null
+        role = ""
     }
 }

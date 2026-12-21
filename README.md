@@ -49,14 +49,17 @@ invoiced, paid.
 | Pipeline | See every customer at its furthest step: contact, quote sent, contract (accepted quote), in progress, invoiced, paid |
 | Contacts | Customers, leads and vendors, with company, phone, email, address and notes |
 | Services | Preset services with a unit and price. Add one to a quote or invoice line in a click |
-| Quotes | Line items from presets or typed in, tax rate, validity date, live totals. Accept it to make a contract, convert it to an invoice, or email it to the customer |
+| Quotes | Line items from presets or typed in, tax rate, validity date, live totals. Sign it to make a contract (a signed PDF is kept in Scans), convert it to an invoice, or email it to the customer |
 | Jobs | Work items with status (open, in progress, done), due date, amount and client. Board view |
 | Projects | Longer pieces of client work with a description and a task checklist |
-| Invoices | Draft, sent, void. Record payments; shows paid, overdue and balance due. Email to the customer |
+| Invoices | Draft, sent, void. Record payments; shows paid, overdue and balance due. Email to the customer with the PDF attached |
+| Recurring | Monthly, quarterly or yearly schedules that make a draft invoice when due, for maintenance or retainer work |
 | Expenses | Dated costs by category (supplies, travel, software, rent, utilities, wages, other) with vendor and notes |
-| Scanning | Photograph a document on the phone and attach it to a customer. Stored on the server, shown in the Android app |
+| Scanning | Photograph a document on the phone, or upload a JPEG, PNG or WebP from a computer, and attach it to a customer. Stored encrypted on the server |
 | Dashboard | Revenue and costs this month, money owed, overdue amount, open jobs, yearly chart |
-| Reports | Profit and loss for any date range; monthly profit for a year; expenses by category; CSV exports of invoices, quotes, payments, expenses, jobs and contacts for any date range |
+| Reports | Profit and loss for any date range; monthly profit for a year; expenses by category; sales tax collected by month; CSV exports of invoices, quotes, payments, tax, expenses, jobs and contacts for any date range |
+| Team | Owner, office and field logins. Field workers see jobs, contacts, expenses and scans, not quotes, invoices or reports |
+| Backup | Download the encrypted data file from Settings, and restore it there, without SSH |
 | Email | Set up your mail server once in Settings, then send quotes and invoices straight to a customer |
 | Branding | Business name, logo and accent colour in the sidebar, sign-in page and browser tab |
 
@@ -103,7 +106,7 @@ CasaOS shows Docker apps on its dashboard with a name and logo, using the `casao
 
 1. Copy this folder to the server, e.g. `/DATA/AppData/business-crm-src`.
 2. Create the data folder and make it writable by the container user (uid 1000):
-   `mkdir -p /DATA/AppData/business-crm/data && chown 1000:1000 /DATA/AppData/business-crm/data`
+   `mkdir -p /DATA/AppData/business-crm/data /DATA/AppData/business-crm/keys && chown 1000:1000 /DATA/AppData/business-crm/data /DATA/AppData/business-crm/keys`
 3. Build the image: `docker build -t business-crm:latest /DATA/AppData/business-crm-src`
 4. In CasaOS, open App Store > Custom Install > Import (top right), and paste the contents of `casaos-app.yml`.
    The dashboard then shows Hearthside with its logo. The icon loads from `http://<server>:18792/icon-512.png`,
@@ -135,37 +138,35 @@ document belongs to and it uploads.
 
 - Money is stored as whole cents everywhere. Tax is one rate per quote or invoice, applied to the whole subtotal.
 - Income is counted when a payment is recorded (cash basis). This is not a double-entry ledger, and it is not tax advice.
-- A "contract" is an accepted quote. There is no separate contract document yet.
+- A contract is a quote the customer signs. Signing draws the signature onto a PDF that is kept in Scans, and locks the quote.
 - Invoices that have been sent cannot be deleted, only voided, so the books keep their history.
 - A contact, job or quote cannot be deleted while other records point at it.
 - Numbers (`Q-0001`, `INV-0001`) are assigned by the server and never reused.
 - The database is a JSON file rewritten on each change. Fine for a small business; for heavy multi-user use,
   move to SQLite or Postgres.
 - Dates use UTC for "today" on the server (overdue and month totals).
-- Emailed quotes and invoices are HTML only; there is no PDF attachment yet.
-- The Android app edits contacts and jobs only in part, and it does not create quotes or invoices. Use the web app for those.
+- Quotes and invoices print on one page. A long quote can run past it; page breaks are not built yet.
+- Logos on PDFs must be PNG or JPEG. SVG and WebP logos are replaced by the Hearthside icon on the PDF.
+- The Android app edits contacts and jobs, and changes a quote's status and notes. Quote lines, invoices and signing are done on the web app.
+- Recurring invoices are made when someone next uses the app. A schedule on the 31st moves to the 28th after February.
 
 ## Security notes
 
 - **Plain HTTP on the LAN.** The Android app allows cleartext HTTP so it can reach a LAN address. Sign-in and data
   travel unencrypted on an untrusted network. Use HTTPS (a reverse proxy or tunnel) for anything beyond your home network.
-- **Email password is stored in the data file in plain text.** Anyone who can read `crm.json` can read it.
-  Protect the file and its backups accordingly.
-- **Data is not encrypted at rest.** Protect the server and its backups.
+- **Encrypted at rest.** The data file, the stored email password and scanned files are encrypted with AES-256-GCM. The key
+  is `keys/crm.key`, in a folder beside the data folder. Anyone with both can read everything, and **losing the key means losing the data.** Keep a copy somewhere safe.
+- **Backups are encrypted too.** A backup restores on a server that has the same key file.
 - **The first-run setup is open until the owner exists.** Create the owner account as soon as you deploy.
 - Login attempts are throttled per username (10 failures locks that name for 15 minutes).
 
 ## Planned features
 
-These are ideas, not promises, roughly in the order I would build them:
+These are ideas, not promises:
 
-1. **PDF attachments** for emailed quotes and invoices, so the customer gets a document they can file.
-2. **Contracts you can sign.** Turn an accepted quote into a contract with a signature line and a signed copy kept on file.
-3. **Pipeline and quote/invoice views on Android**, so the phone shows the same stages as the web app.
-4. **Editing contacts, jobs and quotes on Android**, not only status changes and payments.
-5. **Recurring invoices** for maintenance or retainer work.
-6. **Encryption of the data file and the stored email password**, with the key kept outside the data folder.
-7. **Backup from Settings:** download the data file and restore it, without SSH.
-8. **Team logins with roles** (owner, office, field) once more than one person uses it.
-9. **Scanned documents in the web app**, with upload from a computer as well as the phone.
-10. **Tax summaries** (sales tax collected, by period) built from the same invoice data.
+1. **Page breaks** for long quotes and invoices, and logos in SVG or WebP on PDFs.
+2. **Scanned files in backups.** The backup holds the data file only, so copy the attachments folder too.
+3. **HEIC photos** from iPhones, which the upload currently refuses. Convert them to JPEG first.
+4. **Quote lines and signing on Android**, so the phone can make a contract on site.
+5. **Tax by rate** and a sales tax report that follows payments (cash basis), as well as issue date.
+6. **Database engine**: SQLite, once the JSON file gets large.

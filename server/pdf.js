@@ -151,6 +151,7 @@ function documentPdf(d) {
 
   // Business block (top left), with the logo beside it when there is one
   const logo = d.logo;
+  const images = logo ? [logo] : [];
   const bx = logo ? 106 : 40;
   if (logo) {
     const lw = 56, lh = 56 * logo.h / logo.w;
@@ -216,7 +217,25 @@ function documentPdf(d) {
   for (const line of String(d.notes || '').split('\n').filter(Boolean)) { text(40, ny, 9, line); ny -= 12; }
   if (biz.footer) text(40, 60, 9, biz.footer);
 
-  return makePdf(ops, logo ? [logo] : []);
+  // Signature block: a drawn signature above a line once signed, or a blank line to sign on.
+  // shortcut: sits at a fixed height, so a very long quote's notes can run into it; add page breaks with the one-page limit.
+  const sig = d.signature;
+  if (sig || d.signLine) {
+    rule(150, 40, 300);
+    text(40, 136, 9, 'Client signature');
+    if (sig) {
+      const img = sig.image;
+      const scale = Math.min(200 / img.w, 50 / img.h);
+      images.push(img);
+      ops.push({ kind: 'image', idx: images.length - 1, x: 40, y: 156, w: img.w * scale, h: img.h * scale });
+      text(40, 122, 9, `Signed by ${sig.name} on ${sig.date}`);
+    } else {
+      rule(150, 330, 555);
+      text(330, 136, 9, 'Date');
+    }
+  }
+
+  return makePdf(ops, images);
 }
 
 module.exports = { documentPdf, parseImage, money, makePdf };
