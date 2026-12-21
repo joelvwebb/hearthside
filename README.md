@@ -12,7 +12,7 @@ basic accounting (cash-basis profit and loss) and an Android companion app.
 
 ```bash
 npm test          # business rules and HTTP tests
-npm start         # http://localhost:8792  (data in ./data/crm.json)
+npm start         # http://localhost:18792  (data in ./data/crm.json)
 ```
 
 The first visit asks you to create the owner account (username plus a password of at least 10 characters).
@@ -39,7 +39,7 @@ Open `android/` in Android Studio, or build from the command line (needs the And
 cd android && ./gradlew :app:assembleDebug   # APK in app/build/outputs/apk/debug/
 ```
 
-On first launch enter the server address (for example `http://192.168.1.50:8792`), your username and password.
+On first launch enter the server address (for example `http://192.168.1.50:18792`), your username and password.
 
 ## What is in the box
 

@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const crm = require('./crm');
 const nodemailer = require('nodemailer');
 
-const PORT = Number(process.env.PORT || 8792);
+const PORT = Number(process.env.PORT || 18792);
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, '..', 'data', 'crm.json');
 const WEB_DIR = path.join(__dirname, '..', 'web');
@@ -232,6 +232,7 @@ async function api(req, res, url) {
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${m[1]}-${from}-to-${to}.csv"`, 'Cache-Control': 'no-store' });
     return res.end(csv);
   }
+  if (p === '/api/pipeline' && method === 'GET') return send(res, 200, crm.pipeline(db, crm.today()));
   if (p === '/api/reports/pl' && method === 'GET') {
     const from = url.searchParams.get('from') || '';
     const to = url.searchParams.get('to') || '';

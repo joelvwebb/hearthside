@@ -4,6 +4,7 @@ const CURRENCY = 'USD';
 const NS = 'http://www.w3.org/2000/svg';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const ICONS = {
+  pipeline: 'M3 5h4v14H3zM10 5h4v9h-4zM17 5h4v5h-4z',
   dashboard: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
   contacts: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6',
   jobs: 'M4 7h16v13H4zM9 7V4h6v3',
@@ -16,7 +17,7 @@ const ICONS = {
   settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 12h2M18 12h2M12 4v2M12 18v2',
 };
 const SECTIONS = [
-  ['dashboard', 'Dashboard'], ['contacts', 'Contacts'], ['jobs', 'Jobs'], ['projects', 'Projects'],
+  ['dashboard', 'Dashboard'], ['contacts', 'Contacts'], ['pipeline', 'Pipeline'], ['jobs', 'Jobs'], ['projects', 'Projects'],
   ['services', 'Services'], ['quotes', 'Quotes'], ['invoices', 'Invoices'], ['expenses', 'Expenses'], ['reports', 'Reports'],
 ];
 const COLUMNS = {
@@ -360,6 +361,19 @@ async function viewBoard(main) {
     })));
 }
 
+// ---------- pipeline: contact to contract to paid ----------
+
+async function viewPipeline(main) {
+  const stages = await api('GET', '/api/pipeline');
+  main.replaceChildren(
+    h('p', { class: 'muted' }, 'Each customer sits at the furthest step reached: quote, contract (accepted quote), job, invoice, then paid.'),
+    h('div', { class: 'board' }, stages.map(st => h('section', { class: 'column' },
+      h('div', { class: 'column-head' }, h('span', {}, st.label), h('span', { class: 'count' }, String(st.contacts.length))),
+      st.contacts.map(c => h('div', { class: 'job-card' },
+        h('strong', {}, c.name),
+        h('span', { class: 'muted' }, c.company || 'No company')))))));
+}
+
 // ---------- settings ----------
 
 async function viewSettings(main) {
@@ -643,6 +657,7 @@ async function render() {
     if (section === 'dashboard') await viewDashboard(main);
     else if (section === 'reports') await viewReports(main);
     else if (section === 'jobs') await viewBoard(main);
+    else if (section === 'pipeline') await viewPipeline(main);
     else if (section === 'settings') await viewSettings(main);
     else if (COLUMNS[section]) await viewList(main, section);
     else main.replaceChildren(h('p', {}, 'Page not found.'));

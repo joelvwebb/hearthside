@@ -10,8 +10,8 @@ services:
     container_name: business-crm
     restart: unless-stopped
     ports:
-      - target: 8792
-        published: "8792"
+      - target: 18792
+        published: "18792"
         protocol: tcp
     volumes:
       - type: bind
@@ -19,7 +19,7 @@ services:
         target: /data
     x-casaos:
       ports:
-        - container: "8792"
+        - container: "18792"
           description:
             en_us: CRM web address
       volumes:
@@ -36,7 +36,7 @@ x-casaos:
   description:
     en_us: Contacts, jobs, projects, quotes, invoices, basic accounting and profit reports for a small business.
   index: /
-  port_map: "8792"
+  port_map: "18792"
   scheme: http
   tagline:
     en_us: Small business CRM, quotes and invoices

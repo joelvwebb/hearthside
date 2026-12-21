@@ -324,6 +324,42 @@ function plStatement(db, from, to) {
   return { from, to, incomeCents, expenseLines, expenseCents, netProfitCents: incomeCents - expenseCents };
 }
 
+// ---------- pipeline: contact to contract to paid ----------
+
+// Each customer sits at the furthest stage its quotes, jobs and invoices reach.
+const PIPELINE_STAGES = [
+  { id: 'lead', label: 'Contact' },
+  { id: 'quoted', label: 'Quote sent' },
+  { id: 'contract', label: 'Contract' },
+  { id: 'working', label: 'In progress' },
+  { id: 'invoiced', label: 'Invoiced' },
+  { id: 'paid', label: 'Paid' },
+];
+
+function pipeline(db, day) {
+  const rank = id => PIPELINE_STAGES.findIndex(st => st.id === id);
+  const at = new Map(db.contacts.filter(c => c.kind !== 'vendor').map(c => [c.id, 'lead']));
+  const reach = (contactId, stage) => {
+    if (at.has(contactId) && rank(stage) > rank(at.get(contactId))) at.set(contactId, stage);
+  };
+  for (const q of db.quotes) {
+    if (q.status === 'accepted') reach(q.contactId, 'contract');
+    else if (q.status === 'sent') reach(q.contactId, 'quoted');
+  }
+  for (const j of db.jobs) if (j.status === 'open' || j.status === 'in_progress' || j.status === 'done') reach(j.contactId, 'working');
+  for (const inv of db.invoices) {
+    if (inv.status === 'draft' || inv.status === 'void') continue;
+    reach(inv.contactId, 'invoiced');
+    if (decorate('invoices', inv, day).state === 'paid') reach(inv.contactId, 'paid');
+  }
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  return PIPELINE_STAGES.map(st => ({
+    ...st,
+    contacts: db.contacts.filter(c => at.get(c.id) === st.id)
+      .map(c => ({ id: c.id, name: c.name, company: c.company || '' })).sort(byName),
+  }));
+}
+
 // ---------- CSV exports ----------
 
 // Cells a spreadsheet would read as formulas get a leading apostrophe.
@@ -484,6 +520,6 @@ function cleanAttachment(db, input) {
 module.exports = {
   HttpError, COLLECTIONS, COLLECTION_NAMES, newDb, cleanRecord, totals, decorate, today,
   listRecords, createRecord, updateRecord, deleteRecord, quoteToInvoice, recordPayment,
-  dashboard, profitReport, plStatement, exportCsv, toCsv, hashPassword, checkPassword, tokenHash, branding, cleanBranding, smtpPublic, cleanSmtp, documentEmail, EMAIL_RE,
+  dashboard, profitReport, plStatement, pipeline, exportCsv, toCsv, hashPassword, checkPassword, tokenHash, branding, cleanBranding, smtpPublic, cleanSmtp, documentEmail, EMAIL_RE,
   cleanAttachment, ATTACHMENT_MAX_BYTES,
 };

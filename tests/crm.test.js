@@ -145,6 +145,25 @@ test('CSV export filters by date and escapes formulas and commas', () => {
   assert.equal(crm.toCsv(['A'], [['x,"y"']]), 'A\r\n"x,""y"""\r\n');
 });
 
+test('pipeline places each contact at its furthest stage', () => {
+  const db = crm.newDb();
+  const day = '2026-06-01';
+  const a = crm.createRecord(db, 'contacts', { name: 'Ann' }, NOW);
+  const b = crm.createRecord(db, 'contacts', { name: 'Ben' }, NOW);
+  const c = crm.createRecord(db, 'contacts', { name: 'Cy' }, NOW);
+  crm.createRecord(db, 'contacts', { name: 'Supplier', kind: 'vendor' }, NOW);
+  crm.createRecord(db, 'quotes', { contactId: a.id, status: 'accepted', lines: [{ description: 'x', qty: 1, unitCents: 100 }] }, NOW);
+  crm.createRecord(db, 'quotes', { contactId: b.id, status: 'sent', lines: [{ description: 'x', qty: 1, unitCents: 100 }] }, NOW);
+  const inv = crm.createRecord(db, 'invoices', { contactId: c.id, status: 'sent', lines: [{ description: 'x', qty: 1, unitCents: 500 }] }, NOW);
+  crm.recordPayment(db, inv.id, { amountCents: 500, date: day }, NOW);
+  const where = Object.fromEntries(crm.pipeline(db, day).map(st => [st.id, st.contacts.map(x => x.name)]));
+  assert.deepEqual(where.contract, ['Ann']);
+  assert.deepEqual(where.quoted, ['Ben']);
+  assert.deepEqual(where.paid, ['Cy']);
+  assert.deepEqual(where.lead, []);
+  assert.ok(!Object.values(where).flat().includes('Supplier'));
+});
+
 test('password hashing verifies only the right password', () => {
   const { salt, hash } = crm.hashPassword('correct horse');
   const user = { salt, hash };

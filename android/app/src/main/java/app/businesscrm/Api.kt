@@ -10,7 +10,7 @@ import java.net.URLEncoder
 
 class ApiException(message: String) : IOException(message)
 
-// Accepts "crm.example.com", "https://crm.example.com/" or a LAN "http://192.168.1.5:8792".
+// Accepts "crm.example.com", "https://crm.example.com/" or a LAN "http://192.168.1.5:18792".
 fun normalise(url: String): String {
     val u = url.trim().trimEnd('/')
     return if (u.contains("://")) u else "https://$u"

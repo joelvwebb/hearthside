@@ -6,8 +6,8 @@ set -e
 cd "$(dirname "$0")"
 docker build -q -t business-crm:latest .
 docker rm -f business-crm >/dev/null 2>&1 || true
-docker run -d --name business-crm --restart unless-stopped -p 8792:8792 \
+docker run -d --name business-crm --restart unless-stopped -p 18792:18792 \
   -v /DATA/AppData/business-crm/data:/data \
   --label com.docker.compose.project=business-crm --label com.docker.compose.service=business-crm \
   business-crm:latest >/dev/null
-echo "Business CRM restarted on port 8792"
+echo "Business CRM restarted on port 18792"
