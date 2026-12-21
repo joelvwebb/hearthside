@@ -38,9 +38,17 @@ invoiced, paid.
 
 ![Settings](docs/screenshots/settings-light.png)
 
-**Android sign-in.** The phone app uses the same colours and logo as the web app.
+**Android.** The phone app uses the same colours and logo as the web app.
 
-<img src="docs/screenshots/android-sign-in.png" alt="Android sign-in screen" width="300">
+<img src="docs/screenshots/android-splash.png" alt="Android app loading screen" width="300">
+
+**Project templates.** Start a project from a list of steps, and show the customer where it stands.
+
+![Templates](docs/screenshots/templates-dark.png)
+
+**Customer portal.** Customers sign in on their own page and see their projects, quotes and invoices.
+
+![Customer portal with project progress](docs/screenshots/portal-projects-light.png)
 
 ## What it does
 
