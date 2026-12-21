@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const crm = require('./crm');
 const nodemailer = require('nodemailer');
+const { documentPdf } = require('./pdf');
 
 const PORT = Number(process.env.PORT || 18792);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -231,6 +232,22 @@ async function api(req, res, url) {
     const csv = crm.exportCsv(db, m[1], from, to);
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${m[1]}-${from}-to-${to}.csv"`, 'Cache-Control': 'no-store' });
     return res.end(csv);
+  }
+  if ((m = /^\/api\/(quotes|invoices)\/(\d+)\/pdf$/.exec(p)) && method === 'GET') {
+    const rec = db[m[1]].find(r => r.id === Number(m[2]));
+    if (!rec) throw new crm.HttpError(404, 'Not found');
+    const biz = crm.branding(db);
+    const contact = db.contacts.find(c => c.id === rec.contactId) || null;
+    const isQuote = m[1] === 'quotes';
+    const paidCents = isQuote ? undefined : (rec.payments || []).reduce((s, x) => s + x.amountCents, 0);
+    const pdf = documentPdf({
+      title: isQuote ? 'QUOTE' : 'INVOICE', number: rec.number, issueDate: rec.issueDate,
+      dueLabel: isQuote ? 'Valid until' : 'Due', due: isQuote ? rec.validUntil : rec.dueDate,
+      biz, contact, lines: rec.lines, taxRate: rec.taxRate, totals: crm.totals(rec.lines, rec.taxRate),
+      paidCents, notes: rec.notes,
+    });
+    res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${rec.number}.pdf"`, 'Cache-Control': 'no-store' });
+    return res.end(pdf);
   }
   if (p === '/api/pipeline' && method === 'GET') return send(res, 200, crm.pipeline(db, crm.today()));
   if (p === '/api/reports/pl' && method === 'GET') {

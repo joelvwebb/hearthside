@@ -266,3 +266,16 @@ test('http: static files stay inside the web folder', async () => {
   const bad = await fetch(base + '/..%2Fserver%2Fcrm.js');
   assert.equal(bad.status, 404);
 });
+
+test('PDF writer escapes brackets and keeps a valid cross-reference table', () => {
+  const { documentPdf } = require('../server/pdf');
+  const pdf = documentPdf({ title: 'QUOTE', number: 'Q-0001', issueDate: '2026-01-01', dueLabel: 'Valid until', due: '2026-02-01',
+    biz: { businessName: 'Shop (Main)' }, contact: { name: 'Ann' }, lines: [{ description: 'Fix (x) \\ y', qty: 2, unitCents: 1250 }],
+    taxRate: 0, totals: { subtotalCents: 2500, taxCents: 0, totalCents: 2500 }, notes: 'Thanks' });
+  const text = pdf.toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4'));
+  assert.ok(text.includes('(Fix \\(x\\) \\\\ y)'));
+  assert.ok(text.includes('(Shop \\(Main\\))'));
+  const start = Number(text.match(/startxref\n(\d+)/)[1]);
+  assert.equal(text.slice(start, start + 4), 'xref');
+});

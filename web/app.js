@@ -273,6 +273,16 @@ async function downloadExport(kind, from, to) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Downloads a quote or invoice as a PDF (the browser can print it from there).
+async function downloadPdf(coll, rec) {
+  const res = await fetch(`/api/${coll}/${rec.id}/pdf`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`PDF failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  const a = h('a', { href: url, download: `${rec.number}.pdf` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // Export buttons: each record type as a CSV for the same date range as the P&L.
 function exportsView(box) {
   const today = todayIso();
@@ -655,6 +665,9 @@ async function openForm(coll, rec) {
     if (rec.status !== 'void') foot.unshift(h('button', { type: 'button', class: 'danger', onclick: () => { if (confirm('Void this invoice? It stays in the books, marked void.')) submit({ status: 'void' }); } }, 'Void'));
   }
 
+  if (rec && (coll === 'quotes' || coll === 'invoices')) {
+    foot.unshift(h('button', { type: 'button', class: 'ghost', onclick: () => downloadPdf(coll, rec).catch(e => alert(e.message)) }, 'Download PDF'));
+  }
   if (rec && (coll === 'quotes' || (coll === 'invoices' && rec.status !== 'void'))) {
     foot.unshift(h('button', { type: 'button', class: 'ghost', onclick: async () => {
       const c = (cache.contacts || []).find(x => x.id === rec.contactId);
