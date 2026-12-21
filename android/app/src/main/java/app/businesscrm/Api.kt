@@ -71,8 +71,9 @@ class Api(context: Context) {
     fun list(coll: String, q: String = ""): JSONArray =
         call("GET", "/api/$coll?q=${URLEncoder.encode(q, "UTF-8")}") as JSONArray
 
+    // A GET must not carry a body: HttpURLConnection turns a GET with a body into a POST.
     fun obj(method: String, path: String, body: JSONObject? = null): JSONObject =
-        call(method, path, body ?: JSONObject()) as JSONObject
+        call(method, path, if (method == "GET") null else body ?: JSONObject()) as JSONObject
 
     fun signIn(url: String, username: String, password: String) {
         baseUrl = normalise(url)
