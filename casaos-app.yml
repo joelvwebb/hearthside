@@ -27,18 +27,20 @@ services:
           description:
             en_us: CRM database (crm.json). Back this folder up.
 x-casaos:
+  # The dashboard loads this image from the server itself. Change the address to your CasaOS server's LAN IP.
+  icon: http://192.168.0.102:18792/icon-512.png
   architectures:
     - amd64
     - arm64
   main: business-crm
-  author: Business CRM
+  author: Hearthside
   category: Productivity
   description:
-    en_us: Contacts, jobs, projects, quotes, invoices, basic accounting and profit reports for a small business.
+    en_us: Customers, pipeline, quotes, contracts, invoices, expenses, scanning and profit reports for a small business.
   index: /
   port_map: "18792"
   scheme: http
   tagline:
-    en_us: Small business CRM, quotes and invoices
+    en_us: Small business CRM, quotes to paid
   title:
-    en_us: Business CRM
+    en_us: Hearthside
