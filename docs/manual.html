@@ -84,12 +84,14 @@
       <li><a href="#pipeline">6. The pipeline</a></li>
       <li><a href="#jobs">7. Jobs and projects</a></li>
       <li><a href="#invoices">8. Invoices and payments</a></li>
-      <li><a href="#expenses">9. Expenses</a></li>
-      <li><a href="#reports">10. Reports and exports</a></li>
-      <li><a href="#android">11. The Android app</a></li>
-      <li><a href="#scanning">12. Scanning documents</a></li>
-      <li><a href="#backup">13. Backups and updates</a></li>
-      <li><a href="#trouble">14. When something goes wrong</a></li>
+      <li><a href="#recurring">9. Recurring invoices</a></li>
+      <li><a href="#expenses">10. Expenses</a></li>
+      <li><a href="#reports">11. Reports and exports</a></li>
+      <li><a href="#android">12. The Android app</a></li>
+      <li><a href="#portal">13. Customer portal</a></li>
+      <li><a href="#scanning">14. Scanning documents</a></li>
+      <li><a href="#backup">15. Backups, encryption and updates</a></li>
+      <li><a href="#trouble">16. When something goes wrong</a></li>
     </ol>
   </aside>
 
@@ -117,6 +119,15 @@
       <h3>Setting up email</h3>
       <p>You need the details your mail provider gives you: the outgoing (SMTP) server, the port, your username and a password. Many providers want an <em>app password</em> rather than your normal login. Fill in the server, port (usually 587, or 465 with the TLS box ticked), user, password and the address the messages should come from. Leave the server blank to turn email off.</p>
       <div class="note"><strong>Your password is stored on the server.</strong> Anyone who can read the data file can read it. Protect the server and its backups.</div>
+      <h3>Team logins and roles</h3>
+      <p>Add a login for each person who uses Hearthside, under <strong>Team</strong> in Settings:</p>
+      <ul class="plain">
+        <li><strong>Owner:</strong> everything, including Settings, the team and backups.</li>
+        <li><strong>Office:</strong> customers, quotes, invoices, payments and reports. Office can't change Settings or see backups.</li>
+        <li><strong>Field:</strong> contacts, jobs, projects, expenses and scans. No quotes, invoices or reports.</li>
+        <li><strong>Customer:</strong> the customer portal, described in its own section.</li>
+      </ul>
+      <p>Everyone can change their own password under <strong>Your password</strong>. Keep at least one owner.</p>
       <figure>
         <img src="screenshots/settings-dark.png" alt="Settings page with branding, business information and email sections" width="1280" height="900" loading="lazy">
         <figcaption>Settings: branding, business information and email, in one place.</figcaption>
@@ -145,6 +156,8 @@
         <li>Select <strong>Email to customer</strong>. Check the address, which is filled in from the contact, and send. The quote is marked as sent.</li>
         <li>Or select <strong>Download PDF</strong> and send the file yourself, or print it.</li>
       </ol>
+      <h3>Signing a contract</h3>
+      <p>Select <strong>Sign as contract</strong>. Type the name of the person signing, have them draw their signature on the screen, and select <strong>Sign and accept</strong>. The quote becomes accepted, and a signed PDF is kept in <strong>Scans</strong>. A signed contract can't be changed. Select <strong>Download contract</strong> to print a copy with a blank signature line instead. Customers with a portal login can sign their own quotes.</p>
       <h3>When the customer says yes</h3>
       <p>Change the quote's status to <em>accepted</em>. An accepted quote is your contract: it moves the customer to the <strong>Contract</strong> stage of the pipeline. Then select <strong>Convert to invoice</strong> to create an invoice from the same lines. If the customer says no, set the status to <em>declined</em>.</p>
       <figure>
@@ -194,20 +207,35 @@
       <p>An invoice that is past its due date and still has a balance is marked <em>overdue</em>. The dashboard shows how many there are and how much they come to.</p>
       <h3>Changing an invoice</h3>
       <p>Once an invoice is sent, it can't be deleted, so the books keep their history. Use <strong>Void</strong> to cancel it instead. Drafts can be deleted.</p>
-      <div class="note"><strong>Send it.</strong> Select <strong>Email to customer</strong> to send the invoice, or <strong>Download PDF</strong> to save or print it. Sending marks a draft as sent, so it can take payments.</div>
+      <div class="note"><strong>Send it.</strong> Select <strong>Email to customer</strong> to send the invoice with its PDF attached, or <strong>Download PDF</strong> to save or print it. Sending marks a draft as sent, so it can take payments.</div>
+    </section>
+
+    <section id="recurring">
+      <h2>9. Recurring invoices</h2>
+      <p>Use recurring invoices for work that repeats: maintenance visits, a monthly retainer, a yearly service. Open <strong>Recurring</strong>, select <strong>New recurring invoice</strong>, and fill in:</p>
+      <ul class="plain">
+        <li><strong>Name</strong>, for your reference, such as "Monthly maintenance".</li>
+        <li><strong>Client</strong>, the customer to bill.</li>
+        <li><strong>Every</strong>: monthly, quarterly or yearly.</li>
+        <li><strong>Next invoice</strong>: the date of the next one.</li>
+        <li><strong>Lines</strong> and the tax rate, as on an invoice.</li>
+      </ul>
+      <p>When the date arrives, Hearthside creates a <em>draft</em> invoice. It doesn't send it: open <strong>Invoices</strong>, check the draft, then send or email it. Set the schedule to <em>paused</em> to stop it without deleting it.</p>
+      <div class="note"><strong>When it runs.</strong> Hearthside checks schedules whenever someone uses the app, so an invoice that fell due while the app was off is made the next time anyone signs in. A schedule set to the 31st moves to the 28th after February.</div>
     </section>
 
     <section id="expenses">
-      <h2>9. Expenses</h2>
+      <h2>10. Expenses</h2>
       <p>Log what you spend under <strong>Expenses</strong>. Enter the date, the amount, a category (supplies, travel, software, rent, utilities, wages or other), the vendor and a description. Expenses feed the monthly profit and the expenses-by-category figures on the reports page.</p>
     </section>
 
     <section id="reports">
-      <h2>10. Reports and exports</h2>
+      <h2>11. Reports and exports</h2>
       <p>Open <strong>Reports</strong> for three things:</p>
       <ul class="plain">
         <li><strong>Monthly profit</strong> for a year: income, costs and profit for each month.</li>
         <li><strong>Profit and loss</strong> for any date range: income received, expenses by category, total expenses and net profit. Choose the from and to dates; it updates as you change them.</li>
+        <li><strong>Tax collected</strong> by month, from the invoices you issued in the dates chosen. Drafts and void invoices are left out.</li>
         <li><strong>Export to CSV</strong>: download invoices, quotes, payments received, expenses, jobs or contacts for the same date range, to open in a spreadsheet or send to your accountant.</li>
       </ul>
       <div class="note"><strong>Cash basis.</strong> Income is counted when a payment is recorded, not when an invoice is sent. Hearthside is not an accounting package and this is not tax advice; check your figures with your accountant.</div>
@@ -218,8 +246,15 @@
     </section>
 
     <section id="android">
-      <h2>11. The Android app</h2>
-      <p>The Android app is for the field: looking up customers, recording payments, moving jobs along, logging expenses and scanning documents. Creating quotes and invoices is done in the web app for now.</p>
+      <h2>12. The Android app</h2>
+      <p>The Android app is for the field. Field logins see contacts, jobs, the pipeline and expenses; owner and office logins also see quotes and invoices. You can:</p>
+      <ul class="plain">
+        <li>look up customers, and edit their details;</li>
+        <li>edit jobs: title, status, due date, amount and notes;</li>
+        <li>see the pipeline, and quotes with their status (change a quote's status and notes);</li>
+        <li>record payments on sent invoices, log expenses and scan documents.</li>
+      </ul>
+      <p>Quote lines, invoices and contract signing are done in the web app. Customer logins use the web address in a browser, not the app.</p>
       <h3>Installing</h3>
       <ol class="steps">
         <li>Download <a href="https://github.com/joelvwebb/hearthside/raw/main/business-crm-debug.apk">business-crm-debug.apk</a> to your phone.</li>
@@ -234,25 +269,50 @@
       </figure>
     </section>
 
+    <section id="portal">
+      <h2>13. Customer portal</h2>
+      <p>Customers can sign in to see their own work: projects and their steps, jobs, quotes and invoices. They can download any quote or invoice as a PDF, and sign a quote themselves.</p>
+      <h3>Giving a customer a login</h3>
+      <ol class="steps">
+        <li>In <strong>Settings</strong>, under <strong>Team</strong>, enter a username and a starting password.</li>
+        <li>Set the role to <strong>customer</strong>, and choose the client it belongs to. A customer login can only see that client.</li>
+        <li>Send them the web address, their username and password. Ask them to change the password under <strong>Your password</strong>.</li>
+      </ol>
+      <h3>What they see</h3>
+      <p>The page is called <strong>My account</strong>. It shows the customer's quotes, invoices, projects and jobs. Quote notes, contact notes and other customers' records are never shown.</p>
+      <div class="note"><strong>The Android app is for staff.</strong> Customers use the web address in a browser.</div>
+      <figure>
+        <img src="screenshots/portal-dark.png" alt="Customer portal showing a customer's quotes and invoices" width="1100" height="1500" loading="lazy">
+        <figcaption>What a customer sees after signing in.</figcaption>
+      </figure>
+    </section>
+
     <section id="scanning">
-      <h2>12. Scanning documents</h2>
+      <h2>14. Scanning documents</h2>
       <p>Use the phone to photograph a receipt, a signed form or any paper that belongs to a customer:</p>
       <ol class="steps">
         <li>On the Android home screen, select <strong>Scan document</strong>.</li>
         <li>Take the photo with your camera app and confirm it.</li>
         <li>Choose the customer it belongs to, or <em>No contact</em> if it isn't for anyone in particular.</li>
       </ol>
-      <p>The photo is sized down and straightened, then uploaded to your server. Recent scans appear on the home screen. Photos are kept on the server in the data folder, not on the phone.</p>
+      <p>The photo is sized down and straightened, then uploaded and stored encrypted on your server. Recent scans appear on the home screen.</p>
+      <p>From a computer, open <strong>Scans</strong> in the web app, choose a JPEG, PNG or WebP file (up to 6 MB), pick the client, and select <strong>Upload</strong>. iPhone photos in HEIC format need converting to JPEG first. Signed contracts also appear here.</p>
     </section>
 
     <section id="backup">
-      <h2>13. Backups and updates</h2>
-      <p>Everything lives in one data file, <code>crm.json</code>, plus a folder of scanned documents. Back up both regularly. Copy the data folder to another drive or machine. To restore, stop the app, put the folder back, and start the app again.</p>
-      <p>To update Hearthside, get the newest code from GitHub and rebuild the container as described in the setup instructions. Your data folder is kept.</p>
+      <h2>15. Backups, encryption and updates</h2>
+      <p>Your data is stored encrypted on the server. The data file and scanned files are encrypted with a key kept in <code>keys/crm.key</code>, in a folder beside the data folder.</p>
+      <div class="note"><strong>Back up the key too.</strong> Without <code>crm.key</code> the data cannot be read, and nothing can recover it. Keep a copy somewhere other than the server.</div>
+      <h3>Download a backup</h3>
+      <p>In <strong>Settings</strong>, under <strong>Backup and restore</strong>, select <strong>Download backup</strong>. This saves the encrypted data file, dated today. Scanned files are not included: copy the <code>attachments</code> folder beside the data file as well.</p>
+      <h3>Restore a backup</h3>
+      <p>Choose the backup file, select <strong>Restore backup</strong>, and confirm. This replaces all current data, and the data file from before the restore is kept beside it. The restore works on a server with the same key file. You'll be asked to sign in again.</p>
+      <h3>Updates</h3>
+      <p>To update, get the newest code from GitHub and rebuild the container as in the setup instructions. Your data and key folders are kept.</p>
     </section>
 
     <section id="trouble">
-      <h2>14. When something goes wrong</h2>
+      <h2>16. When something goes wrong</h2>
       <ul class="plain">
         <li><strong>The page won't load.</strong> Check the server is running and that you're using the right address and port (18792 by default).</li>
         <li><strong>"Please sign in again".</strong> Your session has ended. Sign in again.</li>

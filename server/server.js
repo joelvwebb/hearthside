@@ -126,7 +126,60 @@ function cleanRole(v) {
   return v;
 }
 
-const publicUser = u => ({ id: u.id, username: u.username, role: u.role, createdAt: u.createdAt });
+const publicUser = u => ({ id: u.id, username: u.username, role: u.role, contactId: u.contactId ?? null, createdAt: u.createdAt });
+
+// A customer login must point at one customer contact; other roles point at none.
+function cleanContact(db, role, v) {
+  if (role !== 'customer') return null;
+  if (!Number.isSafeInteger(v) || !db.contacts.some(c => c.id === v)) throw new crm.HttpError(400, 'Choose the customer this login is for');
+  return v;
+}
+
+// Records a customer's signature on a quote: marks it accepted and keeps the signed PDF in Scans.
+function signQuote(db, id, input) {
+  const sig = crm.cleanSignature(input);
+  const image = parseImage(sig.png);
+  if (!image) throw new crm.HttpError(400, 'Draw the signature first');
+  const now = new Date().toISOString();
+  const q = crm.markSigned(db, id, sig.name, now);
+  const bytes = documentBytes(db, 'quotes', q, { signature: { name: sig.name, date: now.slice(0, 10), image } });
+  q.signedAttachmentId = addAttachment(db, { name: `${q.number} signed.pdf`, mime: 'application/pdf', bytes, contactId: q.contactId }).id;
+  return q;
+}
+
+// A record the signed-in customer may see: its own, and not a draft (or, for invoices, anything but sent).
+function ownDocument(db, user, coll, id) {
+  const rec = db[coll].find(r => r.id === id && r.contactId === user.contactId);
+  const visible = coll === 'quotes' ? rec && rec.status !== 'draft' : rec && rec.status === 'sent';
+  if (!visible) throw new crm.HttpError(404, 'Not found');
+  return rec;
+}
+
+// What the customer portal shows: the customer's own work, and nothing internal (no notes, no other customers).
+function portalView(db, contactId) {
+  const contact = db.contacts.find(c => c.id === contactId);
+  if (!contact) throw new crm.HttpError(404, 'Your account is not linked to a customer');
+  const day = crm.today();
+  const biz = crm.branding(db);
+  const mine = list => list.filter(r => r.contactId === contactId);
+  return {
+    contact: { name: contact.name, company: contact.company || '' },
+    business: { businessName: biz.businessName, logo: biz.logo, accent: biz.accent, address: biz.address, phone: biz.phone, email: biz.email, website: biz.website },
+    projects: mine(db.projects).map(x => ({ id: x.id, name: x.name, status: x.status, description: x.description, tasks: x.tasks })),
+    jobs: mine(db.jobs).map(x => ({ id: x.id, title: x.title, status: x.status, dueDate: x.dueDate, amountCents: x.amountCents })),
+    quotes: mine(db.quotes).filter(q => q.status !== 'draft').map(q => {
+      const d = crm.decorate('quotes', q, day);
+      return { id: q.id, number: q.number, issueDate: q.issueDate, validUntil: q.validUntil, status: q.status,
+        subtotalCents: d.subtotalCents, taxCents: d.taxCents, totalCents: d.totalCents, lines: q.lines,
+        signedName: q.signedName || null, signedAt: q.signedAt || null };
+    }),
+    invoices: mine(db.invoices).filter(i => i.status === 'sent').map(i => {
+      const d = crm.decorate('invoices', i, day);
+      return { id: i.id, number: i.number, issueDate: i.issueDate, dueDate: i.dueDate, state: d.state,
+        totalCents: d.totalCents, paidCents: d.paidCents, balanceCents: d.balanceCents, lines: i.lines, payments: i.payments || [] };
+    }),
+  };
+}
 const owners = db => db.users.filter(u => u.role === 'owner').length;
 
 // ---------- files and documents ----------
@@ -311,7 +364,8 @@ async function api(req, res, url) {
     const body = await readBody(req);
     const username = cleanUsername(body.username);
     if (db.users.some(u => u.username === username)) throw new crm.HttpError(409, 'That username is taken');
-    const u = { id: Math.max(0, ...db.users.map(x => x.id)) + 1, username, role: cleanRole(body.role), createdAt: new Date().toISOString() };
+    const role = cleanRole(body.role);
+    const u = { id: Math.max(0, ...db.users.map(x => x.id)) + 1, username, role, contactId: cleanContact(db, role, body.contactId), createdAt: new Date().toISOString() };
     setPassword(u, body.password);
     db.users.push(u);
     save(db);
@@ -323,7 +377,9 @@ async function api(req, res, url) {
     const body = await readBody(req);
     const role = body.role === undefined ? u.role : cleanRole(body.role);
     if (u.role === 'owner' && role !== 'owner' && owners(db) <= 1) throw new crm.HttpError(409, 'Keep at least one owner');
+    const contactId = cleanContact(db, role, body.contactId !== undefined ? body.contactId : u.contactId);
     u.role = role;
+    u.contactId = contactId;
     if (body.password) setPassword(u, body.password);
     save(db);
     return send(res, 200, publicUser(u));
@@ -338,6 +394,20 @@ async function api(req, res, url) {
     for (const [k, s] of Object.entries(db.sessions)) if (s.userId === id) delete db.sessions[k];
     save(db);
     return send(res, 200, { ok: true });
+  }
+
+  // Customer portal: a customer sees and signs only its own work.
+  if (p === '/api/portal' && method === 'GET') return send(res, 200, portalView(db, user.contactId));
+  if ((m = /^\/api\/portal\/(quotes|invoices)\/(\d+)\/pdf$/.exec(p)) && method === 'GET') {
+    const rec = ownDocument(db, user, m[1], Number(m[2]));
+    res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${rec.number}.pdf"`, 'Cache-Control': 'no-store' });
+    return res.end(documentBytes(db, m[1], rec));
+  }
+  if ((m = /^\/api\/portal\/quotes\/(\d+)\/sign$/.exec(p)) && method === 'POST') {
+    const own = ownDocument(db, user, 'quotes', Number(m[1]));
+    const q = signQuote(db, own.id, await readBody(req));
+    save(db);
+    return send(res, 200, crm.decorate('quotes', q, crm.today()));
   }
 
   // Backup: the data file as it is stored (encrypted). Restoring it needs the same key file.
@@ -421,13 +491,7 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true, to });
   }
   if ((m = /^\/api\/quotes\/(\d+)\/sign$/.exec(p)) && method === 'POST') {
-    const sig = crm.cleanSignature(await readBody(req));
-    const image = parseImage(sig.png);
-    if (!image) throw new crm.HttpError(400, 'Draw the signature first');
-    const now = new Date().toISOString();
-    const q = crm.markSigned(db, Number(m[1]), sig.name, now);
-    const bytes = documentBytes(db, 'quotes', q, { signature: { name: sig.name, date: now.slice(0, 10), image } });
-    q.signedAttachmentId = addAttachment(db, { name: `${q.number} signed.pdf`, mime: 'application/pdf', bytes, contactId: q.contactId }).id;
+    const q = signQuote(db, Number(m[1]), await readBody(req));
     save(db);
     return send(res, 200, crm.decorate('quotes', q, crm.today()));
   }

@@ -83,11 +83,18 @@ const COLLECTIONS = {
 const COLLECTION_NAMES = Object.keys(COLLECTIONS);
 
 // Who may do what. Owner does everything; office runs the business; field works jobs, contacts and scans.
-const ROLES = ['owner', 'office', 'field'];
+const ROLES = ['owner', 'office', 'field', 'customer'];
 const FIELD_READ = /^\/api\/(me|schema|dashboard|pipeline|settings|services|contacts|jobs|projects|expenses|attachments)(\/\d+(\/file)?)?$/;
 const FIELD_WRITE = /^\/api\/(contacts|jobs|projects|expenses|attachments)(\/\d+)?$/;
 function roleAllows(role, method, p) {
   if (role === 'owner') return true;
+  // Customer portal: its own projects, quotes and invoices (read), signing its own quote, and its own account.
+  if (role === 'customer') {
+    if (p === '/api/logout' || p === '/api/me' || p === '/api/me/password') return true;
+    if (method === 'GET') return /^\/api\/portal(\/(quotes|invoices)\/\d+\/pdf)?$/.test(p);
+    if (method === 'POST') return /^\/api\/portal\/quotes\/\d+\/sign$/.test(p);
+    return false;
+  }
   if (/^\/api\/(users|backup|restore)(\/|$)/.test(p)) return false;
   if (p === '/api/settings' && method !== 'GET') return false;
   if (role === 'office') return true;

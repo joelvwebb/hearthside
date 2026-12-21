@@ -60,6 +60,7 @@ invoiced, paid.
 | Reports | Profit and loss for any date range; monthly profit for a year; expenses by category; sales tax collected by month; CSV exports of invoices, quotes, payments, tax, expenses, jobs and contacts for any date range |
 | Team | Owner, office and field logins. Field workers see jobs, contacts, expenses and scans, not quotes, invoices or reports |
 | Backup | Download the encrypted data file from Settings, and restore it there, without SSH |
+| Customer portal | Customers sign in to see their own projects, jobs, quotes and invoices, download PDFs, and sign their own quotes |
 | Email | Set up your mail server once in Settings, then send quotes and invoices straight to a customer |
 | Branding | Business name, logo and accent colour in the sidebar, sign-in page and browser tab |
 
@@ -81,10 +82,10 @@ services. To use a different port, change it in `Dockerfile` (`PORT`, `EXPOSE`, 
 
 ```bash
 docker build -t business-crm:latest .
-mkdir -p ./data && sudo chown 1000:1000 ./data      # the container runs as uid 1000 and must write here
+mkdir -p ./data ./keys && sudo chown 1000:1000 ./data ./keys   # the container runs as uid 1000 and must write here
 docker run -d --name business-crm --restart unless-stopped \
   -p 18792:18792 \
-  -v "$PWD/data:/data" \
+  -v "$PWD/data:/data" -v "$PWD/keys:/keys" \
   business-crm:latest
 ```
 
@@ -92,7 +93,7 @@ Then open `http://<host>:18792` and create the owner account. To update later, r
 
 ```bash
 docker build -t business-crm:latest . && docker rm -f business-crm
-docker run -d --name business-crm --restart unless-stopped -p 18792:18792 -v "$PWD/data:/data" business-crm:latest
+docker run -d --name business-crm --restart unless-stopped -p 18792:18792 -v "$PWD/data:/data" -v "$PWD/keys:/keys" business-crm:latest
 ```
 
 Back up `data/crm.json`. That single file is the whole database; the scanned documents are in `data/attachments/`.

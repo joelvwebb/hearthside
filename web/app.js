@@ -14,6 +14,7 @@ const ICONS = {
   expenses: 'M3 7h18v12H3zM3 11h18M7 15h3',
   services: 'M3 12l9-9h8v8l-9 9zM16 7h.01',
   recurring: 'M4 12a8 8 0 0 1 14-5M20 12a8 8 0 0 1-14 5M18 3v4h-4M6 21v-4h4',
+  portal: 'M4 4h16v16H4zM8 9h8M8 13h8M8 17h5',
   scans: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3',
   reports: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 12h2M18 12h2M12 4v2M12 18v2',
@@ -539,6 +540,67 @@ async function viewScans(main) {
       : h('p', { class: 'muted' }, 'No scans yet. Add one above, or take a photo on the Android app.'));
 }
 
+// ---------- customer portal ----------
+
+// Downloads a file that needs the token (PDFs from the portal).
+async function downloadFile(path, name) {
+  const res = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`Download failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  const a = h('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// A customer's own work: quotes (sign and download), invoices (download), projects and jobs.
+async function viewPortal(main) {
+  const p = await api('GET', '/api/portal');
+  const card = (title, body) => h('section', { class: 'card section' }, h('h2', {}, title), body);
+  const none = text => h('p', { class: 'muted' }, text);
+  const quotes = p.quotes.length
+    ? h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, p.quotes.map(q => h('tr', {},
+        h('td', {}, q.number),
+        h('td', {}, h('span', { class: `pill ${q.status}` }, q.signedAt ? 'signed' : q.status)),
+        h('td', { class: 'num' }, money(q.totalCents)),
+        h('td', { class: 'muted' }, q.validUntil ? `Valid until ${q.validUntil}` : ''),
+        h('td', {}, h('div', { class: 'line-actions' },
+          h('button', { type: 'button', class: 'ghost', onclick: () => downloadFile(`/api/portal/quotes/${q.id}/pdf`, `${q.number}.pdf`).catch(e => alert(e.message)) }, 'PDF'),
+          !q.signedAt && q.status !== 'declined'
+            ? h('button', { type: 'button', onclick: () => signDialog(q, `/api/portal/quotes/${q.id}/sign`, () => render()) }, 'Sign')
+            : null))))))) : none('No quotes yet.');
+  const invoices = p.invoices.length
+    ? h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, p.invoices.map(i => h('tr', {},
+        h('td', {}, i.number),
+        h('td', {}, h('span', { class: `pill ${i.state}` }, i.state.replace('_', ' '))),
+        h('td', { class: 'muted' }, i.dueDate ? `Due ${i.dueDate}` : ''),
+        h('td', { class: 'num' }, `${money(i.balanceCents)} due`),
+        h('td', {}, h('button', { type: 'button', class: 'ghost', onclick: () => downloadFile(`/api/portal/invoices/${i.id}/pdf`, `${i.number}.pdf`).catch(e => alert(e.message)) }, 'PDF')))))))
+    : none('No invoices yet.');
+  const projects = p.projects.length
+    ? p.projects.map(x => h('div', { class: 'proj' },
+        h('strong', {}, x.name), ' ', h('span', { class: `pill ${x.status}` }, x.status.replace('_', ' ')),
+        x.description ? h('p', { class: 'muted' }, x.description) : null,
+        x.tasks.length ? h('p', { class: 'muted' }, `${x.tasks.filter(t => t.done).length} of ${x.tasks.length} steps done`) : null))
+    : none('No projects yet.');
+  const jobs = p.jobs.length
+    ? h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, p.jobs.map(j => h('tr', {},
+        h('td', {}, j.title),
+        h('td', {}, h('span', { class: `pill ${j.status}` }, j.status.replace('_', ' '))),
+        h('td', { class: 'muted' }, j.dueDate ? `Due ${j.dueDate}` : ''),
+        h('td', { class: 'num' }, j.amountCents ? money(j.amountCents) : ''))))))
+    : none('No jobs yet.');
+  const b = p.business;
+  main.replaceChildren(
+    h('div', { class: 'portal-head' }, h('h2', {}, `Hello, ${p.contact.name}`),
+      h('p', { class: 'muted' }, `Your projects, quotes and invoices with ${b.businessName}.`)),
+    card('Quotes', quotes),
+    card('Invoices', invoices),
+    card('Projects', projects),
+    card('Jobs', jobs),
+    passwordCard(),
+    h('p', { class: 'muted section' }, [b.businessName, b.phone, b.email].filter(Boolean).join(' · ')));
+}
+
 // ---------- settings ----------
 
 async function viewSettings(main) {
@@ -650,41 +712,56 @@ function passwordCard() {
     } }, 'Change password')));
 }
 
-// Owners add, change and remove logins. Roles: owner, office, field.
+// Owners add, change and remove logins. Roles: owner, office, field, customer (a customer login is tied to one client).
 async function teamCard() {
-  const users = await api('GET', '/api/users');
+  const [users, contacts] = await Promise.all([api('GET', '/api/users'), refList('contacts')]);
   const err = h('p', { class: 'error' });
-  const roleOf = (r, sel) => h('select', {}, ['owner', 'office', 'field'].map(x => h('option', { value: x, selected: x === sel }, x)));
+  const roleOf = sel => h('select', {}, ['owner', 'office', 'field', 'customer'].map(x => h('option', { value: x, selected: x === sel }, x)));
+  const clientOf = sel => h('select', {}, h('option', { value: '' }, 'Choose a client…'),
+    contacts.filter(c => c.kind !== 'vendor').map(c => h('option', { value: c.id, selected: c.id === sel }, LABEL.contacts(c))));
   const rows = users.map(u => {
-    const role = roleOf(null, u.role);
+    const role = roleOf(u.role);
+    const client = clientOf(u.contactId);
+    client.disabled = u.role !== 'customer';
+    const send = body => api('PUT', `/api/users/${u.id}`, body).then(() => { err.textContent = 'Saved.'; }).catch(ex => { err.textContent = ex.message; });
     role.addEventListener('change', async () => {
       err.textContent = '';
-      try { await api('PUT', `/api/users/${u.id}`, { role: role.value }); }
-      catch (ex) { err.textContent = ex.message; role.value = u.role; }
+      if (role.value === 'customer' && !client.value) {
+        err.textContent = 'Choose the client this customer login is for.';
+        role.value = u.role; return;
+      }
+      client.disabled = role.value !== 'customer';
+      await send(role.value === 'customer' ? { role: role.value, contactId: Number(client.value) } : { role: role.value });
     });
+    client.addEventListener('change', () => { if (client.value) send({ contactId: Number(client.value) }); });
     const del = h('button', { type: 'button', class: 'danger', onclick: async () => {
       if (!confirm(`Remove ${u.username}? They will be signed out.`)) return;
       err.textContent = '';
       try { await api('DELETE', `/api/users/${u.id}`); render(); } catch (ex) { err.textContent = ex.message; }
     } }, 'Remove');
-    return h('tr', {}, h('td', {}, u.username + (u.username === me.username ? ' (you)' : '')), h('td', {}, role), h('td', {}, u.username === me.username ? '' : del));
+    return h('tr', {}, h('td', {}, u.username + (u.username === me.username ? ' (you)' : '')), h('td', {}, role), h('td', {}, client), h('td', {}, u.username === me.username ? '' : del));
   });
   const nu = h('input', { autocomplete: 'off' });
   const np = h('input', { type: 'password', autocomplete: 'new-password', minLength: 10 });
-  const nr = roleOf(null, 'field');
+  const nr = roleOf('field');
+  const nc = clientOf('');
+  nc.disabled = true;
+  nr.addEventListener('change', () => { nc.disabled = nr.value !== 'customer'; });
   return h('section', { class: 'card settings section' },
     h('h2', {}, 'Team'),
-    h('p', { class: 'hint' }, 'Owner: everything. Office: customers, quotes, invoices, payments and reports. Field: contacts, jobs, expenses and scans only.'),
+    h('p', { class: 'hint' }, 'Owner: everything. Office: customers, quotes, invoices, payments and reports. Field: contacts, jobs, expenses and scans only. Customer: its own projects, quotes and invoices in the portal, and signing its own quotes.'),
     h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, rows))),
     h('h3', {}, 'Add a person'),
     h('div', { class: 'form-grid' },
       h('label', {}, h('span', {}, 'Username'), nu),
       h('label', {}, h('span', {}, 'Starting password (at least 10 characters)'), np),
-      h('label', {}, h('span', {}, 'Role'), nr)),
+      h('label', {}, h('span', {}, 'Role'), nr),
+      h('label', {}, h('span', {}, 'Client (for customer logins)'), nc)),
     h('div', { class: 'settings-foot' }, err, h('button', { type: 'button', onclick: async () => {
       err.textContent = '';
       try {
-        await api('POST', '/api/users', { username: nu.value.trim(), password: np.value, role: nr.value });
+        await api('POST', '/api/users', { username: nu.value.trim(), password: np.value, role: nr.value,
+          contactId: nr.value === 'customer' ? Number(nc.value) || null : null });
         render();
       } catch (ex) { err.textContent = ex.message; }
     } }, 'Add person')));
@@ -954,7 +1031,7 @@ function signaturePad() {
   return { el: canvas, drawn: () => drawn, clear: reset, png: () => canvas.toDataURL('image/png') };
 }
 
-function signDialog(rec) {
+function signDialog(rec, path = `/api/quotes/${rec.id}/sign`, done = () => { cache.quotes = undefined; render(); }) {
   const pad = signaturePad();
   const c = (cache.contacts || []).find(x => x.id === rec.contactId);
   const name = h('input', { value: c ? c.name : '', placeholder: 'Full name', maxLength: 120 });
@@ -973,8 +1050,8 @@ function signDialog(rec) {
         err.textContent = '';
         if (!pad.drawn()) { err.textContent = 'Draw the signature first.'; return; }
         try {
-          await api('POST', `/api/quotes/${rec.id}/sign`, { name: name.value.trim(), signature: pad.png() });
-          $('#dlg').close(); cache.quotes = undefined; render();
+          await api('POST', path, { name: name.value.trim(), signature: pad.png() });
+          $('#dlg').close(); done();
         } catch (ex) { err.textContent = ex.message; }
       } }, 'Sign and accept'),
     ]);
@@ -983,7 +1060,8 @@ function signDialog(rec) {
 // ---------- shell ----------
 
 function renderNav(active) {
-  const visible = SECTIONS.filter(([k]) => !me || me.role !== 'field' || FIELD_SECTIONS.includes(k));
+  const visible = me && me.role === 'customer' ? [['portal', 'My account']]
+    : SECTIONS.filter(([k]) => !me || me.role !== 'field' || FIELD_SECTIONS.includes(k));
   $('#nav').replaceChildren(...visible.map(([key, label]) => h('button', {
     type: 'button', class: `nav-item${key === active ? ' active' : ''}`, onclick: () => { location.hash = `#/${key}`; },
   }, svgIcon(key), label)));
@@ -991,6 +1069,7 @@ function renderNav(active) {
   sb.className = `nav-item${active === 'settings' ? ' active' : ''}`;
   sb.replaceChildren(svgIcon('settings'), 'Settings');
   sb.onclick = () => { location.hash = '#/settings'; };
+  sb.hidden = !!me && me.role === 'customer';
 }
 
 async function render() {
@@ -1003,17 +1082,20 @@ async function render() {
   $('#auth').hidden = true;
   $('#shell').hidden = false;
   if (!me) { try { me = await api('GET', '/api/me'); } catch (e) { $('#main').replaceChildren(h('p', { class: 'error' }, e.message)); return; } }
-  const section = (location.hash.replace(/^#\//, '') || 'dashboard').split('/')[0];
+  let section = (location.hash.replace(/^#\//, '') || 'dashboard').split('/')[0];
+  if (me.role === 'customer' && section === 'dashboard') section = 'portal';
   renderNav(section);
   const found = SECTIONS.find(([k]) => k === section);
-  $('#page-title').textContent = section === 'settings' ? 'Settings' : found ? found[1] : 'Not found';
+  $('#page-title').textContent = section === 'settings' ? 'Settings' : section === 'portal' ? 'My account' : found ? found[1] : 'Not found';
   const main = $('#main');
   main.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   try {
-    if (!schema) schema = (await api('GET', '/api/schema')).collections;
+    if (!schema && me.role !== 'customer') schema = (await api('GET', '/api/schema')).collections;
     if (me.role === 'field' && !FIELD_SECTIONS.includes(section) && section !== 'settings') throw new Error('Your role cannot open this page.');
+    if (me.role === 'customer' && section !== 'portal') throw new Error('Your login is for the customer portal.');
     if (section === 'dashboard') await viewDashboard(main);
     else if (section === 'scans') await viewScans(main);
+    else if (section === 'portal') await viewPortal(main);
     else if (section === 'reports') await viewReports(main);
     else if (section === 'jobs') await viewBoard(main);
     else if (section === 'pipeline') await viewPipeline(main);

@@ -381,6 +381,40 @@ test('http: roles, team logins, signed contract, backup and restore', async () =
   assert.equal((await fetch(`${base}/api/restore`, { method: 'POST', headers: { Authorization: `Bearer ${owner}` }, body: '{"hello":1}' })).status, 400);
 });
 
+test("http: customer portal shows only the customer's own work and lets them sign it", async () => {
+  const owner = (await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' })).body.token;
+  const ann = (await call('POST', '/api/contacts', { name: 'Portal Ann', company: 'Ann Co', notes: 'internal note' }, owner)).body;
+  const bob = (await call('POST', '/api/contacts', { name: 'Portal Bob' }, owner)).body;
+  const annQuote = (await call('POST', '/api/quotes', { contactId: ann.id, status: 'sent', taxRate: 0, notes: 'secret', lines: [{ description: 'Ann work', qty: 1, unitCents: 2000 }] }, owner)).body;
+  const bobQuote = (await call('POST', '/api/quotes', { contactId: bob.id, status: 'sent', taxRate: 0, lines: [{ description: 'Bob work', qty: 1, unitCents: 3000 }] }, owner)).body;
+  const draft = (await call('POST', '/api/quotes', { contactId: ann.id, status: 'draft', lines: [] }, owner)).body;
+  assert.equal((await call('POST', '/api/users', { username: 'annportal', password: 'portal password 1', role: 'customer' }, owner)).status, 400, 'a customer login needs a contact');
+  const made = await call('POST', '/api/users', { username: 'annportal', password: 'portal password 1', role: 'customer', contactId: ann.id }, owner);
+  assert.equal(made.status, 201);
+  assert.equal(made.body.contactId, ann.id);
+  const tok = (await call('POST', '/api/login', { username: 'annportal', password: 'portal password 1' })).body.token;
+
+  const view = await call('GET', '/api/portal', undefined, tok);
+  assert.equal(view.status, 200);
+  assert.deepEqual(view.body.quotes.map(q => q.id), [annQuote.id], 'only Ann\'s quotes, and no drafts');
+  assert.equal(JSON.stringify(view.body).includes('secret'), false, 'quote notes stay internal');
+  assert.equal(JSON.stringify(view.body).includes('internal note'), false, 'contact notes stay internal');
+  assert.equal(JSON.stringify(view.body).includes('Bob'), false);
+
+  assert.equal((await call('GET', '/api/quotes', undefined, tok)).status, 403);
+  assert.equal((await call('GET', `/api/portal/quotes/${bobQuote.id}/pdf`, undefined, tok)).status, 404);
+  assert.equal((await call('GET', `/api/portal/quotes/${draft.id}/pdf`, undefined, tok)).status, 404);
+  assert.equal((await call('POST', `/api/portal/quotes/${bobQuote.id}/sign`, { name: 'Ann', signature: 'data:image/png;base64,iVBORw0KGgo=' }, tok)).status, 404);
+
+  const iconB64 = fs.readFileSync(path.join(__dirname, '..', 'web', 'icon-512.png')).toString('base64');
+  const signed = await call('POST', `/api/portal/quotes/${annQuote.id}/sign`, { name: 'Portal Ann', signature: `data:image/png;base64,${iconB64}` }, tok);
+  assert.equal(signed.status, 200);
+  assert.equal(signed.body.status, 'accepted');
+  assert.equal((await call('POST', `/api/portal/quotes/${annQuote.id}/sign`, { name: 'Portal Ann', signature: `data:image/png;base64,${iconB64}` }, tok)).status, 409);
+  const after = await call('GET', '/api/portal', undefined, tok);
+  assert.equal(after.body.quotes[0].signedName, 'Portal Ann');
+});
+
 test('the data file is encrypted, and a wrong key file is refused', () => {
   const srv = require('../server/server');
   const db = crm.newDb();

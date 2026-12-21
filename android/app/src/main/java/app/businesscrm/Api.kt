@@ -78,6 +78,10 @@ class Api(context: Context) {
         val body = JSONObject().put("username", username).put("password", password)
         token = obj("POST", "/api/login", body).getString("token")
         role = obj("GET", "/api/me").getString("role")
+        if (role == "customer") {
+            token = null; role = ""
+            throw ApiException("Customer logins use the web app in a browser, not this app.")
+        }
     }
 
     fun signOut() {
