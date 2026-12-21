@@ -55,7 +55,8 @@ class Api(context: Context) {
             if (code == 401) token = null
             if (code !in 200..299) {
                 val msg = if (text.startsWith("{")) JSONObject(text).optString("error") else ""
-                throw ApiException(msg.ifEmpty { "Request failed ($code)" })
+                // The path goes in the message so a failing request can be traced.
+                throw ApiException((msg.ifEmpty { "Request failed ($code)" }) + " [$method ${path.substringBefore('?')}]")
             }
             return when {
                 text.startsWith("[") -> JSONArray(text)
