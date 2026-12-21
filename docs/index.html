@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hearthside: a small business CRM you host yourself</title>
+<meta name="description" content="Hearthside keeps customers, quotes, contracts, invoices, expenses and reports on your own server, with an Android app for the field.">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #0C0B10; --surface: #16151D; --line: #28262F; --text: #F4EFE6; --muted: #8E8A9A;
+          --accent: #5B5BD6; --ember: #FF9A62; --butter: #F5C96A; --lavender: #B9B2FF; --peach: #F7A8B8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--ember); }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); text-decoration: none; }
+  .brand img { width: 36px; height: 36px; border-radius: 10px; }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 22px; font-size: 15px; }
+  nav a:hover { color: var(--text); }
+  .hero { padding: 56px 0 40px; }
+  .hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; margin: 0 0 18px; letter-spacing: -0.02em; max-width: 760px; }
+  .hero p { font-size: 19px; color: var(--muted); max-width: 640px; margin: 0 0 28px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn { display: inline-block; padding: 13px 22px; border-radius: 12px; font-weight: 600; text-decoration: none; background: var(--accent); color: #fff; }
+  .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .shot { margin: 8px 0 0; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: var(--surface); }
+  .shot img { display: block; width: 100%; height: auto; }
+  section { padding: 56px 0 8px; }
+  h2 { font-size: 28px; margin: 0 0 18px; letter-spacing: -0.01em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
+  .steps { counter-reset: s; padding: 0; list-style: none; display: grid; gap: 12px; }
+  .steps li { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 22px 18px 64px; position: relative; color: var(--muted); }
+  .steps li strong { color: var(--text); }
+  .steps li::before { counter-increment: s; content: counter(s); position: absolute; left: 20px; top: 18px; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; }
+  code, pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-family: ui-monospace, Menlo, monospace; font-size: 14px; }
+  code { padding: 2px 6px; }
+  pre { padding: 14px 16px; overflow-x: auto; color: var(--text); }
+  details { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; margin-bottom: 10px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--muted); margin: 12px 0 0; }
+  footer { margin-top: 64px; padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+  @media (max-width: 640px) { nav a { margin-left: 14px; font-size: 14px; } .hero p { font-size: 17px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#top"><img src="logo.svg" alt="" width="36" height="36">Hearthside</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#get">Get it</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/joelvwebb/hearthside">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero" id="top">
+    <h1>Quotes to paid, on your own server.</h1>
+    <p>Hearthside keeps your customers, pipeline, quotes, contracts, invoices, expenses and profit reports in one place you control. Run it on a home server or any Docker host, and use the Android app in the field.</p>
+    <div class="buttons">
+      <a class="btn" href="#get">Get Hearthside</a>
+      <a class="btn ghost" href="https://github.com/joelvwebb/hearthside">View the code on GitHub</a>
+    </div>
+    <div class="shot" style="margin-top:40px"><img src="dashboard-dark.png" alt="Hearthside dashboard in dark mode: revenue, costs, the pipeline ring and recent payments" width="1280" height="900"></div>
+  </div>
+
+  <section id="features">
+    <h2>What it does</h2>
+    <div class="grid">
+      <div class="card"><h3><span class="dot" style="background:var(--ember)"></span>Pipeline</h3><p>See every customer at its furthest step: contact, quote sent, contract, in progress, invoiced, paid.</p></div>
+      <div class="card"><h3><span class="dot" style="background:var(--lavender)"></span>Quotes and contracts</h3><p>Build quotes from preset services. Accept one and it becomes a contract, then convert it to an invoice.</p></div>
+      <div class="card"><h3><span class="dot" style="background:var(--butter)"></span>Invoices and email</h3><p>Record payments and track what is overdue. Email quotes and invoices straight to the customer from your own mail account.</p></div>
+      <div class="card"><h3><span class="dot" style="background:var(--peach)"></span>Expenses and reports</h3><p>Log costs by category. Profit and loss for any date range, plus CSV exports for your accountant.</p></div>
+      <div class="card"><h3><span class="dot" style="background:var(--accent)"></span>Scan documents</h3><p>Photograph a receipt or form on your phone and attach it to the customer's file.</p></div>
+      <div class="card"><h3><span class="dot" style="background:var(--good, #3FD38C)"></span>Your branding</h3><p>Your name, logo, colour, address and tax number on every document you send.</p></div>
+    </div>
+    <div class="shot" style="margin-top:24px"><img src="pipeline-dark.png" alt="Pipeline view showing customers by stage" width="1280" height="900"></div>
+  </section>
+
+  <section id="get">
+    <h2>Get it</h2>
+    <p style="color:var(--muted)">Hearthside has two parts: the server (the web app and its data) and the Android app. The server runs in Docker on any machine you control.</p>
+    <ol class="steps">
+      <li><strong>Get the code.</strong> Download it from <a href="https://github.com/joelvwebb/hearthside">github.com/joelvwebb/hearthside</a> (Code, then Download ZIP), or clone it with <code>git clone https://github.com/joelvwebb/hearthside.git</code>.</li>
+      <li><strong>Run the server.</strong> Build and start it with Docker. The full steps are in the <a href="https://github.com/joelvwebb/hearthside#deploy-with-docker-any-host">README</a>. Then open <code>http://your-server:18792</code> and create the owner account.</li>
+      <li><strong>Install the Android app.</strong> Download <a href="https://github.com/joelvwebb/hearthside/raw/main/business-crm-debug.apk">business-crm-debug.apk</a> to your phone and allow installs from this source. Enter your server's address and sign in.</li>
+    </ol>
+    <pre>git clone https://github.com/joelvwebb/hearthside.git
+cd hearthside
+docker build -t business-crm:latest .
+docker run -d --name business-crm --restart unless-stopped -p 18792:18792 \
+  -v "$PWD/data:/data" business-crm:latest</pre>
+  </section>
+
+  <section id="faq">
+    <h2>Questions</h2>
+    <details><summary>Who is it for?</summary><p>A small trade or shop that quotes, takes on work, invoices and wants its records on its own computer rather than a monthly subscription service.</p></details>
+    <details><summary>Where is my data kept?</summary><p>On the server you run. It lives in one JSON file plus a folder of scanned documents. Nothing is sent to us or to any third party except the email you choose to send.</p></details>
+    <details><summary>Is it secure?</summary><p>Sign-in uses hashed passwords and session tokens, and login attempts are throttled. Two things to know: the Android app uses plain HTTP on a home network, so put the server behind HTTPS (a reverse proxy or a tunnel) before you use it away from home; and the data file is not encrypted at rest, so protect your backups.</p></details>
+    <details><summary>Does it cost anything?</summary><p>You run it yourself, so the only costs are your own server and, if you use it, your mail provider.</p></details>
+    <details><summary>Can it send invoices by email?</summary><p>Yes. Set up your mail server's details under Settings, then use Email to customer on a quote or invoice. Attachments (PDF) are planned but not built yet.</p></details>
+    <details><summary>Does the Android app do everything?</summary><p>No. It covers the field work: looking up customers, recording payments, moving jobs along, logging expenses and scanning documents. Creating quotes and invoices is done in the web app for now.</p></details>
+    <details><summary>What is coming next?</summary><p>PDF attachments on emailed documents, signable contracts, pipeline and editing on Android, recurring invoices, backups from Settings, and team logins with roles. The full list is in the <a href="https://github.com/joelvwebb/hearthside#planned-features">README</a>.</p></details>
+    <details><summary>Something is broken, or I have an idea.</summary><p>Open an issue on <a href="https://github.com/joelvwebb/hearthside/issues">GitHub</a>.</p></details>
+  </section>
+
+  <footer>
+    <span>Hearthside. Made for small businesses that want to keep their own records.</span>
+    <span><a href="https://github.com/joelvwebb/hearthside">GitHub</a></span>
+  </footer>
+</div>
+</body>
+</html>

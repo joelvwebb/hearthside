@@ -55,7 +55,22 @@ class MainActivity : Activity() {
             addView(nav, LinearLayout.LayoutParams(MATCH, WRAP))
             addView(screen, LinearLayout.LayoutParams(MATCH, 0, 1f))
         })
-        if (api.signedIn) showSection("home") else showLogin()
+        showSplash()
+        ui.postDelayed({ if (api.signedIn) showSection("home") else showLogin() }, SPLASH_MS)
+    }
+
+    // Loading screen: the logo on the page colour while the app checks whether you are signed in.
+    private fun showSplash() {
+        nav.removeAllViews()
+        setScreen(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(PAGE)
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_logo) },
+                LinearLayout.LayoutParams(dp(96), dp(96)))
+            addView(text("Hearthside", 22f, true).apply { setTextColor(INK); gravity = android.view.Gravity.CENTER; setPadding(0, dp(16), 0, 0) })
+            addView(text("Loading…", 13f).apply { setTextColor(MUTED); gravity = android.view.Gravity.CENTER })
+        })
     }
 
     // ---------- helpers ----------
@@ -155,7 +170,7 @@ class MainActivity : Activity() {
         val logo = ImageView(this).apply { setImageResource(R.drawable.ic_logo) }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.WHITE, BORDER, 16)
+            background = rounded(SURFACE, BORDER, 16)
             setPadding(dp(24), dp(28), dp(24), dp(24))
             addView(logo, LinearLayout.LayoutParams(dp(64), dp(64)))
             addView(text("Hearthside", 24f, true).apply { setTextColor(INK); setPadding(0, dp(12), 0, 0) })
@@ -210,24 +225,60 @@ class MainActivity : Activity() {
 
     private fun showHome() {
         bg({ Triple(api.obj("GET", "/api/dashboard"), api.list("attachments"), contactNames(api.list("contacts"))) }) { (d, scans, names) ->
-            val items = mutableListOf<View>(
-                text("Overview", 20f, true),
-                text("Open jobs: ${d.getInt("openJobs")}"),
-                text("Quotes awaiting reply: ${d.getInt("openQuotes")}"),
-                text("Money owed to you: ${Money.format(d.getLong("receivableCents"))}"),
-                text("Overdue: ${d.getInt("overdueCount")} (${Money.format(d.getLong("overdueCents"))})"),
-                text("Income this month: ${Money.format(d.getLong("monthIncomeCents"))}"),
-                text("Expenses this month: ${Money.format(d.getLong("monthExpenseCents"))}"),
-                text("Profit this month: ${Money.format(d.getLong("monthProfitCents"))}"),
-                button("Scan document") { startScan() },
-                text("Recent scans", 16f, true),
-            )
+            val overdue = d.getLong("overdueCents")
+            val profit = d.getLong("monthProfitCents")
             val recent = scans.objs().take(5)
-            if (recent.isEmpty()) items.add(text("No scans yet."))
-            recent.forEach { sc -> items.add(text("${sc.getString("name")} · ${names[sc.optInt("contactId")] ?: "No contact"}", 14f)) }
-            items.add(button("Sign out") { bg({ api.signOut() }) { showLogin() } })
+            val scanCard = column(text("Recent scans", 16f, true).apply { setTextColor(INK) }).apply {
+                background = rounded(SURFACE, BORDER, 16)
+                if (recent.isEmpty()) addView(text("No scans yet.").apply { setTextColor(MUTED) })
+                recent.forEach { sc ->
+                    addView(text("${sc.getString("name")} · ${names[sc.optInt("contactId")] ?: "No contact"}", 14f).apply { setTextColor(INK) })
+                }
+            }
+            val items = mutableListOf<View>(
+                text("Overview", 22f, true).apply { setTextColor(INK) },
+                statRow(statCard("Income this month", Money.format(d.getLong("monthIncomeCents")), "Costs ${Money.format(d.getLong("monthExpenseCents"))}"),
+                    statCard("Owed to you", Money.format(d.getLong("receivableCents")),
+                        if (overdue > 0) "${d.getInt("overdueCount")} overdue, ${Money.format(overdue)}" else "Nothing overdue", if (overdue > 0) BAD else INK)),
+                statRow(statCard("Profit this month", Money.format(profit), "${d.getInt("openJobs")} open jobs", if (profit < 0) BAD else GOOD),
+                    statCard("Quotes waiting", d.getInt("openQuotes").toString(), "Awaiting a reply")),
+                accentButton("Scan document") { startScan() },
+                scanCard,
+                ghostButton("Sign out") { bg({ api.signOut() }) { showLogin() } },
+            )
             setScreen(ScrollView(this).apply { addView(column(*items.toTypedArray())) })
         }
+    }
+
+    // A stat tile: muted label, large figure, one line of context.
+    private fun statCard(label: String, value: String, note: String, tone: Int = INK) = column(
+        text(label, 13f).apply { setTextColor(MUTED) },
+        text(value, 22f, true).apply { setTextColor(tone) },
+        text(note, 12f).apply { setTextColor(MUTED) },
+    ).apply {
+        background = rounded(SURFACE, BORDER, 16)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+    }
+
+    private fun statRow(a: View, b: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(a, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(0, dp(6), dp(6), dp(6)) })
+        addView(b, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(6), dp(6), 0, dp(6)) })
+    }
+
+    private fun accentButton(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = false; textSize = 16f; setTextColor(Color.WHITE)
+        background = rounded(ACCENT, null, 12)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(6), dp(12), dp(6), dp(6)) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun ghostButton(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = false; textSize = 15f; setTextColor(INK)
+        background = rounded(PAGE, BORDER, 12)
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) }
+        setOnClickListener { onClick() }
     }
 
     // ---------- contacts ----------
@@ -431,13 +482,17 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_SCAN = 7
-        // Colours from the web app's light theme.
-        private const val PAGE = 0xFFF4F5FA.toInt()
-        private const val INK = 0xFF1B1D2A.toInt()
-        private const val MUTED = 0xFF8A8FA3.toInt()
-        private const val BORDER = 0xFFECEEF5.toInt()
-        private const val INPUT_FILL = 0xFFF7F8FC.toInt()
+        private const val SPLASH_MS = 900L
+        // Colours from the web app's dark theme.
+        private const val PAGE = 0xFF0C0B10.toInt()
+        private const val SURFACE = 0xFF16151D.toInt()
+        private const val INK = 0xFFF4EFE6.toInt()
+        private const val MUTED = 0xFF8E8A9A.toInt()
+        private const val BORDER = 0xFF28262F.toInt()
+        private const val INPUT_FILL = 0xFF1F1E28.toInt()
         private const val ACCENT = 0xFF5B5BD6.toInt()
+        private const val GOOD = 0xFF3FD38C.toInt()
+        private const val BAD = 0xFFFF6B6B.toInt()
         private const val MATCH = LinearLayout.LayoutParams.MATCH_PARENT
         private const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
     }

@@ -1,6 +1,10 @@
-/* Hearthside. Light and dark follow the two reference dashboards: soft grey canvas, white cards,
-   one accent colour chosen in Settings. Dark mode keeps the same structure on near-black. */
+/* Hearthside. Dark is the default: a warm near-black room, cards lifted a step, the logo's indigo as a
+   sidebar block, and hearth colours (ember, butter, peach, lavender) for data. Light keeps the same structure. */
 :root {
+  --ember: #FF9A62;
+  --butter: #F5C96A;
+  --peach: #F7A8B8;
+  --lavender: #B9B2FF;
   --bg: #F4F5FA;
   --surface: #FFFFFF;
   --surface-2: #F7F8FC;
@@ -15,15 +19,15 @@
   --bad-soft: #E5484D1F;
   --shadow: 0 1px 2px rgba(20, 22, 40, .04), 0 8px 24px rgba(20, 22, 40, .05);
   --radius: 16px;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 :root[data-theme="dark"] {
-  --bg: #000000;
-  --surface: #0B0B0D;
-  --surface-2: #141418;
-  --text: #F1F2F6;
-  --muted: #8B90A0;
-  --border: #22242C;
+  --bg: #0C0B10;
+  --surface: #16151D;
+  --surface-2: #1F1E28;
+  --text: #F4EFE6;
+  --muted: #8E8A9A;
+  --border: #28262F;
   --good: #3FD38C;
   --good-soft: #3FD38C24;
   --bad: #FF6B6B;
@@ -37,13 +41,13 @@ body { margin: 0; background: var(--bg); color: var(--text); font-size: 15px; li
 
 /* Shell */
 .shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
-.sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 22px 16px; display: flex; flex-direction: column; gap: 22px; position: sticky; top: 0; height: 100vh; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); text-decoration: none; padding: 0 8px; }
+.sidebar { background: var(--accent); color: #fff; padding: 22px 16px; display: flex; flex-direction: column; gap: 22px; position: sticky; top: 0; height: 100vh; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: #fff; text-decoration: none; padding: 0 8px; }
 .brand img, .auth-brand img { border-radius: 10px; }
 nav { display: flex; flex-direction: column; gap: 4px; }
-.nav-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
-.nav-item:hover { color: var(--text); background: var(--surface-2); }
-.nav-item.active { background: var(--accent); color: #fff; font-weight: 600; }
+.nav-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 12px; background: none; color: rgba(255, 255, 255, .72); font: inherit; text-align: left; cursor: pointer; }
+.nav-item:hover { color: #fff; background: rgba(255, 255, 255, .1); }
+.nav-item.active { background: rgba(255, 255, 255, .2); color: #fff; font-weight: 600; }
 .sidebar-foot { margin-top: auto; }
 .icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .content { min-width: 0; }
@@ -73,12 +77,32 @@ h2 { font-size: 17px; font-weight: 700; margin: 0; }
 .chart { width: 100%; height: auto; }
 .chart .grid { stroke: var(--border); stroke-width: 1; }
 .chart .line { fill: none; stroke-linejoin: round; stroke-linecap: round; }
-.chart .line.income { stroke: var(--accent); stroke-width: 3; }
-.chart .line.cost { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 6 6; }
+.chart .line.income { stroke: var(--ember); stroke-width: 3; }
+.chart .line.cost { stroke: var(--lavender); stroke-width: 2; stroke-dasharray: 6 6; }
 .chart .axis { fill: var(--muted); font-size: 12px; }
 .legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); margin-top: 8px; }
-.key::before { content: ""; display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; background: var(--accent); }
-.key.cost::before { background: var(--muted); }
+.key::before { content: ""; display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; background: var(--ember); }
+.key.cost::before { background: var(--lavender); }
+.dash-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+.dash-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.donut-wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+.donut { width: 160px; height: 160px; flex: none; }
+.donut .track { stroke: var(--surface-2); }
+.donut .seg { transition: none; }
+.seg.s0 { stroke: var(--lavender); } .seg.s1 { stroke: var(--peach); } .seg.s2 { stroke: var(--butter); }
+.seg.s3 { stroke: var(--ember); } .seg.s4 { stroke: var(--accent); } .seg.s5 { stroke: var(--good); }
+.donut-total { fill: var(--text); font-size: 24px; font-weight: 700; }
+.donut-sub { fill: var(--muted); font-size: 12px; }
+.donut-legend { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 150px; display: grid; gap: 8px; font-size: 14px; }
+.donut-legend li { display: flex; align-items: center; gap: 8px; }
+.donut-legend .num { margin-left: auto; font-variant-numeric: tabular-nums; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.s0 { background: var(--lavender); } .dot.s1 { background: var(--peach); } .dot.s2 { background: var(--butter); }
+.dot.s3 { background: var(--ember); } .dot.s4 { background: var(--accent); } .dot.s5 { background: var(--good); }
+.pay-list { list-style: none; margin: 0; padding: 0; }
+.pay-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.pay-row:last-child { border-bottom: 0; }
+.pay-row .num { font-variant-numeric: tabular-nums; font-weight: 600; }
 
 /* Toolbars and tables */
 .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
@@ -154,7 +178,7 @@ dialog::backdrop { background: rgba(10, 12, 20, .45); }
   nav { flex-direction: row; overflow-x: auto; flex: 1 1 100%; }
   .nav-item { width: auto; white-space: nowrap; }
   .sidebar-foot { margin-top: 0; }
-  .panels { grid-template-columns: 1fr; }
+  .panels, .dash-grid { grid-template-columns: 1fr; }
   .topbar { padding: 16px; }
   main { padding: 4px 16px 40px; }
   .topbar h1 { font-size: 20px; }

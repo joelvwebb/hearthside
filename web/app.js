@@ -195,9 +195,12 @@ function jobsTable(list) {
 
 async function viewDashboard(main) {
   const now = new Date(), year = now.getFullYear(), m = now.getMonth();
-  const [d, r, jobs] = await Promise.all([
+  const [d, r, jobs, pipe, invoices] = await Promise.all([
     api('GET', '/api/dashboard'), api('GET', `/api/reports/profit?year=${year}`), api('GET', '/api/jobs'), refList('contacts'),
-  ]);
+    api('GET', '/api/pipeline'), api('GET', '/api/invoices'),
+  ]).then(([a, b, c, , e, f]) => [a, b, c, e, f]);
+  const payments = invoices.flatMap(inv => (inv.payments || []).map(p => ({ ...p, number: inv.number, who: refName('contacts', inv.contactId) || 'No client' })))
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
   const cur = r.months[m], prev = m > 0 ? r.months[m - 1] : { incomeCents: 0, expenseCents: 0 };
   const open = jobs.filter(j => j.status === 'open' || j.status === 'in_progress').slice(0, 8);
   const stat = (label, value, note, cls = '') => h('div', { class: `card stat-card ${cls}` },
@@ -210,14 +213,52 @@ async function viewDashboard(main) {
         ? h('span', { class: 'delta bad' }, `${d.overdueCount} overdue, ${money(d.overdueCents)}`)
         : h('span', { class: 'delta muted' }, 'Nothing overdue')),
       stat('Profit this month', money(cur.profitCents), h('span', { class: 'delta muted' }, `${d.openJobs} open jobs`))),
-    h('div', { class: 'panels' },
-      h('section', { class: 'card' },
-        h('div', { class: 'panel-head' }, h('h2', {}, `Income and costs, ${year}`)),
-        lineChart(r.months),
-        h('div', { class: 'legend' }, h('span', { class: 'key' }, 'Income'), h('span', { class: 'key cost' }, 'Costs'))),
-      h('section', { class: 'card' },
-        h('div', { class: 'panel-head' }, h('h2', {}, 'Open jobs')),
-        open.length ? jobsTable(open) : h('p', { class: 'muted' }, 'No open jobs.'))));
+    h('div', { class: 'dash-grid' },
+      h('div', { class: 'dash-col' },
+        h('section', { class: 'card' },
+          h('div', { class: 'panel-head' }, h('h2', {}, `Income and costs, ${year}`)),
+          lineChart(r.months),
+          h('div', { class: 'legend' }, h('span', { class: 'key' }, 'Income'), h('span', { class: 'key cost' }, 'Costs'))),
+        h('section', { class: 'card' },
+          h('div', { class: 'panel-head' }, h('h2', {}, 'Open jobs')),
+          open.length ? jobsTable(open) : h('p', { class: 'muted' }, 'No open jobs.'))),
+      h('div', { class: 'dash-col' },
+        h('section', { class: 'card' },
+          h('div', { class: 'panel-head' }, h('h2', {}, 'Pipeline')),
+          pipelineDonut(pipe)),
+        h('section', { class: 'card' },
+          h('div', { class: 'panel-head' }, h('h2', {}, 'Recent payments')),
+          paymentList(payments)))));
+}
+
+// Customers by pipeline stage, as a ring with a legend. Colours come from the stage order in CSS.
+function pipelineDonut(stages) {
+  const R = 58, C = 2 * Math.PI * R;
+  const total = stages.reduce((s, st) => s + st.contacts.length, 0);
+  let acc = 0;
+  const segs = stages.map((st, i) => {
+    const len = total ? (st.contacts.length / total) * C : 0;
+    const el = svgEl('circle', { cx: 80, cy: 80, r: R, fill: 'none', 'stroke-width': 18,
+      'stroke-dasharray': `${len} ${C}`, 'stroke-dashoffset': -acc, class: `seg s${i}` });
+    acc += len;
+    return el;
+  });
+  const svg = svgEl('svg', { viewBox: '0 0 160 160', class: 'donut', role: 'img', 'aria-label': `${total} customers` });
+  const ring = svgEl('g', { transform: 'rotate(-90 80 80)' });
+  ring.append(svgEl('circle', { cx: 80, cy: 80, r: R, fill: 'none', 'stroke-width': 18, class: 'track' }), ...segs);
+  svg.append(ring,
+    svgEl('text', { x: 80, y: 84, 'text-anchor': 'middle', class: 'donut-total' }, String(total)),
+    svgEl('text', { x: 80, y: 102, 'text-anchor': 'middle', class: 'donut-sub' }, 'customers'));
+  const legend = h('ul', { class: 'donut-legend' }, stages.map((st, i) =>
+    h('li', {}, h('span', { class: `dot s${i}` }), h('span', {}, st.label), h('span', { class: 'num' }, String(st.contacts.length)))));
+  return h('div', { class: 'donut-wrap' }, svg, legend);
+}
+
+function paymentList(list) {
+  if (!list.length) return h('p', { class: 'muted' }, 'No payments yet.');
+  return h('ul', { class: 'pay-list' }, list.map(p => h('li', { class: 'pay-row' },
+    h('div', {}, h('strong', {}, p.who), h('div', { class: 'muted' }, `${p.number} · ${p.date}`)),
+    h('span', { class: 'num good' }, money(p.amountCents)))));
 }
 
 // ---------- reports ----------
@@ -695,5 +736,5 @@ $('#logout').addEventListener('click', async () => {
 });
 window.addEventListener('hashchange', () => { Object.keys(cache).forEach(k => delete cache[k]); render(); });
 
-setTheme(localStorage.getItem('crmTheme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+setTheme(localStorage.getItem('crmTheme') || 'dark');
 render();

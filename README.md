@@ -1,5 +1,7 @@
 # Hearthside
 
+Website and FAQ: https://hearthside.joelvwebb.com
+
 A self-hosted business CRM for a small trade or shop: customers, a sales pipeline from first contact to
 paid, quotes that become contracts and invoices, jobs and projects, expenses, profit reports, and a
 companion Android app for the field. It runs on your own server (built for CasaOS) and keeps all data in one file.
