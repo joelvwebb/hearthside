@@ -20,9 +20,16 @@ const COLLECTIONS = {
   projects: { label: 'Projects', fields: [
     { name: 'name', type: 'text', required: true },
     { name: 'contactId', type: 'ref', ref: 'contacts' },
+    { name: 'templateId', type: 'ref', ref: 'templates' },
     { name: 'status', type: 'select', options: ['planning', 'active', 'on_hold', 'complete'], def: 'planning' },
     { name: 'description', type: 'textarea' },
+    { name: 'steps', type: 'steps' },
     { name: 'tasks', type: 'tasks' },
+  ] },
+  templates: { label: 'Project templates', fields: [
+    { name: 'name', type: 'text', required: true },
+    { name: 'description', type: 'textarea' },
+    { name: 'steps', type: 'steps' },
   ] },
   jobs: { label: 'Jobs', fields: [
     { name: 'title', type: 'text', required: true },
@@ -82,9 +89,29 @@ const COLLECTIONS = {
 };
 const COLLECTION_NAMES = Object.keys(COLLECTIONS);
 
+// Templates for the usual multi-step jobs. Added once, on first use; edit or delete them freely.
+const DEFAULT_TEMPLATES = [
+  { name: 'Website build', description: 'A new website from scratch.', steps: [
+    'Discovery call and brief', 'Sitemap and content plan', 'Design concepts', 'Design approved', 'Site build',
+    'Content and images added', 'Testing on phones and desktops', 'Launch', 'Handover and training'] },
+  { name: 'Website rebuild', description: 'Replacing an existing website.', steps: [
+    'Audit the current site', 'Goals and what to keep or change', 'Sitemap and content plan', 'Design concepts',
+    'Design approved', 'Rebuild pages', 'Move content and set up redirects', 'Testing on phones and desktops',
+    'Launch and monitoring', 'Handover'] },
+];
+
+function seedDefaults(db, now = new Date().toISOString()) {
+  if (db.seeded) return false;
+  for (const t of DEFAULT_TEMPLATES) {
+    createRecord(db, 'templates', { name: t.name, description: t.description, steps: t.steps.map(title => ({ title, status: 'pending' })) }, now);
+  }
+  db.seeded = true;
+  return true;
+}
+
 // Who may do what. Owner does everything; office runs the business; field works jobs, contacts and scans.
 const ROLES = ['owner', 'office', 'field', 'customer'];
-const FIELD_READ = /^\/api\/(me|schema|dashboard|pipeline|settings|services|contacts|jobs|projects|expenses|attachments)(\/\d+(\/file)?)?$/;
+const FIELD_READ = /^\/api\/(me|schema|dashboard|pipeline|settings|services|contacts|jobs|projects|templates|expenses|attachments)(\/\d+(\/file)?)?$/;
 const FIELD_WRITE = /^\/api\/(contacts|jobs|projects|expenses|attachments)(\/\d+)?$/;
 function roleAllows(role, method, p) {
   if (role === 'owner') return true;
@@ -163,6 +190,16 @@ function cleanTasks(v, existing) {
     .map(title => ({ title, done: done.get(title) === true }));
 }
 
+// Project steps: a title and where it stands. Exactly one step is normally 'current'.
+const STEP_STATUSES = ['pending', 'current', 'done'];
+function cleanSteps(v) {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > 50) throw new HttpError(400, 'Steps must be a list of up to 50 items');
+  return v
+    .map(s => ({ title: text(s && s.title, 'Step', 200), status: STEP_STATUSES.includes(s && s.status) ? s.status : 'pending' }))
+    .filter(s => s.title);
+}
+
 function cleanField(db, f, v, existing) {
   switch (f.type) {
     case 'text': return text(v, f.name, 300);
@@ -182,6 +219,7 @@ function cleanField(db, f, v, existing) {
     case 'rate': return num(v, 'Tax rate', 0, 100);
     case 'lines': return cleanLines(v);
     case 'tasks': return cleanTasks(v, existing && existing.tasks);
+    case 'steps': return cleanSteps(v);
     default: throw new Error(`unknown field type ${f.type}`);
   }
 }
@@ -247,6 +285,10 @@ function createRecord(db, coll, input, now = new Date().toISOString()) {
   const id = ++db.seq[coll];
   const f = COLLECTIONS[coll].fields.find(x => x.type === 'auto');
   if (f) data[f.name] = f.prefix + String(id).padStart(4, '0');
+  // A project made from a template starts with the template's steps; the first one is current.
+  if (coll === 'projects' && data.templateId && !data.steps.length) {
+    data.steps = db.templates.find(t => t.id === data.templateId).steps.map((s, i) => ({ title: s.title, status: i === 0 ? 'current' : 'pending' }));
+  }
   const rec = { id, ...data, createdAt: now, updatedAt: now };
   if (coll === 'invoices') rec.payments = [];
   db[coll].push(rec);
@@ -637,5 +679,5 @@ module.exports = {
   listRecords, createRecord, updateRecord, deleteRecord, quoteToInvoice, recordPayment,
   dashboard, profitReport, plStatement, pipeline, exportCsv, toCsv, hashPassword, checkPassword, tokenHash, branding, cleanBranding, smtpPublic, cleanSmtp, documentEmail, EMAIL_RE,
   cleanAttachment, ATTACHMENT_MAX_BYTES,
-  ROLES, roleAllows, advanceRecurring, taxSummary, markSigned, cleanSignature,
+  ROLES, roleAllows, advanceRecurring, taxSummary, markSigned, cleanSignature, seedDefaults, cleanSteps,
 };

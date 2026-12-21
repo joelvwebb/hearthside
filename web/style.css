@@ -218,3 +218,5 @@ main > * { min-width: 0; }
 .portal-head { margin-bottom: 8px; }
 .proj { padding: 10px 0; border-bottom: 1px solid var(--border); }
 .proj:last-child { border-bottom: 0; }
+
+.auth-card a { color: var(--accent); }

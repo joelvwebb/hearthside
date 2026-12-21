@@ -152,7 +152,13 @@ async function renderAuth(st) {
       e.preventDefault(); err.textContent = '';
       try {
         const out = await api('POST', st.configured ? '/api/login' : '/api/setup', { username: user.value, password: pass.value });
-        token = out.token; localStorage.setItem('crmToken', token); me = null;
+        token = out.token; me = null;
+        if (st.configured && (await api('GET', '/api/me')).role === 'customer') {
+          // Customers have their own page; end this session and send them there.
+          await api('POST', '/api/logout').catch(() => {});
+          token = null; throw new Error('Customers sign in on the client sign-in page.');
+        }
+        localStorage.setItem('crmToken', token);
         location.hash = '#/dashboard'; render();
       } catch (ex) { err.textContent = ex.message; }
     },
@@ -164,6 +170,7 @@ async function renderAuth(st) {
     h('label', {}, h('span', {}, 'Password'), pass),
     err,
     h('button', { type: 'submit' }, st.configured ? 'Sign in' : 'Create account'),
+    st.configured && h('p', { class: 'muted' }, 'Customer? ', h('a', { href: 'client.html' }, 'Sign in to your account')),
   );
   $('#auth').replaceChildren(h('div', { class: 'auth-wrap' }, form));
   $('#auth').hidden = false;
@@ -1111,8 +1118,10 @@ async function render() {
 $('#theme').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('#logout').addEventListener('click', async () => {
   try { await api('POST', '/api/logout'); } catch { /* already signed out */ }
+  const wasCustomer = me && me.role === 'customer';
   token = null; localStorage.removeItem('crmToken'); schema = null; me = null;
   Object.keys(cache).forEach(k => delete cache[k]);
+  if (wasCustomer) { location.href = 'client.html'; return; }
   location.hash = ''; render();
 });
 window.addEventListener('hashchange', () => { Object.keys(cache).forEach(k => delete cache[k]); render(); });

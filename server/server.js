@@ -165,7 +165,7 @@ function portalView(db, contactId) {
   return {
     contact: { name: contact.name, company: contact.company || '' },
     business: { businessName: biz.businessName, logo: biz.logo, accent: biz.accent, address: biz.address, phone: biz.phone, email: biz.email, website: biz.website },
-    projects: mine(db.projects).map(x => ({ id: x.id, name: x.name, status: x.status, description: x.description, tasks: x.tasks })),
+    projects: mine(db.projects).map(x => ({ id: x.id, name: x.name, status: x.status, description: x.description, tasks: x.tasks, steps: x.steps || [] })),
     jobs: mine(db.jobs).map(x => ({ id: x.id, title: x.title, status: x.status, dueDate: x.dueDate, amountCents: x.amountCents })),
     quotes: mine(db.quotes).filter(q => q.status !== 'draft').map(q => {
       const d = crm.decorate('quotes', q, day);
@@ -302,6 +302,7 @@ async function api(req, res, url) {
   const method = req.method;
   const db = load();
   let m;
+  if (crm.seedDefaults(db)) save(db); // first use: default project templates
 
   // Public: setup state, first-user setup, sign-in.
   if (p === '/api/status' && method === 'GET') {
