@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const crm = require('./crm');
 const nodemailer = require('nodemailer');
-const { documentPdf } = require('./pdf');
+const { documentPdf, parseImage } = require('./pdf');
 
 const PORT = Number(process.env.PORT || 18792);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -245,6 +245,8 @@ async function api(req, res, url) {
       dueLabel: isQuote ? 'Valid until' : 'Due', due: isQuote ? rec.validUntil : rec.dueDate,
       biz, contact, lines: rec.lines, taxRate: rec.taxRate, totals: crm.totals(rec.lines, rec.taxRate),
       paidCents, notes: rec.notes,
+      // Your uploaded logo if it is PNG or JPEG; otherwise the Hearthside icon. SVG and WebP are not printed.
+      logo: parseImage(biz.logo || fs.readFileSync(path.join(WEB_DIR, 'icon-512.png'))),
     });
     res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${rec.number}.pdf"`, 'Cache-Control': 'no-store' });
     return res.end(pdf);

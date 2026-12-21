@@ -267,6 +267,16 @@ test('http: static files stay inside the web folder', async () => {
   assert.equal(bad.status, 404);
 });
 
+test('PDF embeds PNG and JPEG logos and ignores unsupported ones', () => {
+  const { parseImage } = require('../server/pdf');
+  const png = parseImage(fs.readFileSync(path.join(__dirname, '..', 'web', 'icon-512.png')));
+  assert.equal(png.w, 512);
+  assert.equal(png.h, 512);
+  assert.ok(png.alpha, 'the icon has transparency');
+  assert.equal(parseImage('data:image/svg+xml;base64,PHN2Zy8+'), null);
+  assert.equal(parseImage('data:image/webp;base64,UklGRg=='), null);
+});
+
 test('PDF writer escapes brackets and keeps a valid cross-reference table', () => {
   const { documentPdf } = require('../server/pdf');
   const pdf = documentPdf({ title: 'QUOTE', number: 'Q-0001', issueDate: '2026-01-01', dueLabel: 'Valid until', due: '2026-02-01',
