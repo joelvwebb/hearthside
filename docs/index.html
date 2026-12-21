@@ -24,6 +24,12 @@
   .buttons { display: flex; flex-wrap: wrap; gap: 12px; }
   .btn { display: inline-block; padding: 13px 22px; border-radius: 12px; font-weight: 600; text-decoration: none; background: var(--accent); color: #fff; }
   .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .shots figure { margin: 0; }
+  .shots img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 14px; }
+  .shots figcaption { color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .shots .phone { max-width: 220px; }
+  .more { margin-top: 20px; }
   .shot { margin: 8px 0 0; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: var(--surface); }
   .shot img { display: block; width: 100%; height: auto; }
   section { padding: 56px 0 8px; }
@@ -54,6 +60,8 @@
     <nav>
       <a href="#features">Features</a>
       <a href="#get">Get it</a>
+      <a href="#gallery">Screenshots</a>
+      <a href="manual.html">Manual</a>
       <a href="#faq">FAQ</a>
       <a href="https://github.com/joelvwebb/hearthside">GitHub</a>
     </nav>
@@ -66,7 +74,7 @@
       <a class="btn" href="#get">Get Hearthside</a>
       <a class="btn ghost" href="https://github.com/joelvwebb/hearthside">View the code on GitHub</a>
     </div>
-    <div class="shot" style="margin-top:40px"><img src="dashboard-dark.png" alt="Hearthside dashboard in dark mode: revenue, costs, the pipeline ring and recent payments" width="1280" height="900"></div>
+    <div class="shot" style="margin-top:40px"><img src="screenshots/dashboard-dark.png" alt="Hearthside dashboard in dark mode: revenue, costs, the pipeline ring and recent payments" width="1280" height="900"></div>
   </div>
 
   <section id="features">
@@ -79,7 +87,19 @@
       <div class="card"><h3><span class="dot" style="background:var(--accent)"></span>Scan documents</h3><p>Photograph a receipt or form on your phone and attach it to the customer's file.</p></div>
       <div class="card"><h3><span class="dot" style="background:var(--good, #3FD38C)"></span>Your branding</h3><p>Your name, logo, colour, address and tax number on every document you send.</p></div>
     </div>
-    <div class="shot" style="margin-top:24px"><img src="pipeline-dark.png" alt="Pipeline view showing customers by stage" width="1280" height="900"></div>
+    <div class="shot" style="margin-top:24px"><img src="screenshots/pipeline-dark.png" alt="Pipeline view showing customers by stage" width="1280" height="900"></div>
+  </section>
+
+  <section id="gallery">
+    <h2>Screenshots</h2>
+    <div class="shots">
+      <figure><img src="screenshots/jobs-dark.png" alt="Jobs board with Open, In progress and Done columns" width="1280" height="900" loading="lazy"><figcaption>Jobs, on one board.</figcaption></figure>
+      <figure><img src="screenshots/reports-dark.png" alt="Reports page with a profit and loss statement and CSV export buttons" width="1280" height="900" loading="lazy"><figcaption>Profit and loss for any date range, and CSV exports.</figcaption></figure>
+      <figure><img src="screenshots/settings-dark.png" alt="Settings page with branding, business information and email" width="1280" height="900" loading="lazy"><figcaption>Your logo, business details and email, in Settings.</figcaption></figure>
+      <figure><img src="screenshots/invoice-pdf.png" alt="PDF invoice with logo and totals" width="1100" height="1556" loading="lazy"><figcaption>An invoice as a PDF, ready to send or print.</figcaption></figure>
+      <figure class="phone"><img src="screenshots/android-splash.png" alt="Android loading screen with the Hearthside logo" width="1080" height="2340" loading="lazy"><figcaption>The Android app's loading screen.</figcaption></figure>
+    </div>
+    <p class="more"><a href="manual.html">Read the user manual</a> for step-by-step instructions.</p>
   </section>
 
   <section id="get">
@@ -106,6 +126,9 @@ docker run -d --name business-crm --restart unless-stopped -p 18792:18792 \
     <details><summary>Can it send invoices by email?</summary><p>Yes. Set up your mail server's details under Settings, then use Email to customer on a quote or invoice. Attachments (PDF) are planned but not built yet.</p></details>
     <details><summary>Does the Android app do everything?</summary><p>No. It covers the field work: looking up customers, recording payments, moving jobs along, logging expenses and scanning documents. Creating quotes and invoices is done in the web app for now.</p></details>
     <details><summary>What is coming next?</summary><p>PDF attachments on emailed documents, signable contracts, pipeline and editing on Android, recurring invoices, backups from Settings, and team logins with roles. The full list is in the <a href="https://github.com/joelvwebb/hearthside#planned-features">README</a>.</p></details>
+    <details><summary>Where is the user manual?</summary><p>In the <a href="manual.html">user manual</a>. It covers setup, customers, quotes and contracts, invoices and payments, expenses, reports, and the Android app, step by step.</p></details>
+    <details><summary>How do I back up my data?</summary><p>Copy the data folder on the server: it holds one data file and a folder of scanned documents. Do this regularly, and keep a copy somewhere other than the server.</p></details>
+    <details><summary>Can I print an invoice?</summary><p>Yes. Open the invoice or quote and select Download PDF, then print the file from your PDF viewer. Your logo and business details appear at the top.</p></details>
     <details><summary>Something is broken, or I have an idea.</summary><p>Open an issue on <a href="https://github.com/joelvwebb/hearthside/issues">GitHub</a>.</p></details>
   </section>
 
