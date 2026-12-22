@@ -180,3 +180,7 @@ These are ideas, not promises:
 4. **Quote lines and signing on Android**, so the phone can make a contract on site.
 5. **Tax by rate** and a sales tax report that follows payments (cash basis), as well as issue date.
 6. **Database engine**: SQLite, once the JSON file gets large.
+
+## License
+
+[MIT](LICENSE)
