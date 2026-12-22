@@ -594,8 +594,8 @@ async function viewPortal(main) {
         h('td', { class: 'num' }, money(q.totalCents)),
         h('td', { class: 'muted' }, q.validUntil ? `Valid until ${q.validUntil}` : ''),
         h('td', {}, h('div', { class: 'line-actions' },
-          h('button', { type: 'button', class: 'ghost', onclick: () => downloadFile(`/api/portal/quotes/${q.id}/pdf`, `${q.number}.pdf`).catch(e => alert(e.message)) }, 'PDF'),
-          !q.signedAt && q.status !== 'declined'
+          h('button', { type: 'button', class: 'ghost', onclick: () => downloadFile(`/api/portal/quotes/${q.id}/pdf`, `${q.number}.pdf`).catch(e => alert(e.message)) }, q.signedAt ? 'Signed copy' : 'PDF'),
+          !q.signedAt && q.status !== 'declined' && q.signature === 'customer signs'
             ? h('button', { type: 'button', onclick: () => signDialog(q, `/api/portal/quotes/${q.id}/sign`, () => render()) }, 'Sign')
             : null))))))) : none('No quotes yet.');
   const invoices = p.invoices.length
@@ -1053,6 +1053,14 @@ async function openForm(coll, rec) {
   if (rec && coll === 'quotes' && !rec.signedAt) {
     foot.unshift(h('button', { type: 'button', class: 'ghost', onclick: () => downloadPdf(coll, rec, '?contract=1').catch(e => alert(e.message)) }, 'Download contract'));
     if (rec.status !== 'declined') foot.unshift(h('button', { type: 'button', onclick: () => signDialog(rec) }, 'Sign as contract'));
+  }
+  if (rec && (coll === 'quotes' || coll === 'invoices') && rec.status !== 'draft') {
+    foot.unshift(h('button', { type: 'button', class: 'ghost', onclick: async () => {
+      try {
+        const out = await api('POST', `/api/${coll}/${rec.id}/link`);
+        window.prompt('Quick view link. Anyone with it can open this document:', location.origin + out.url);
+      } catch (ex) { err.textContent = ex.message; }
+    } }, 'Quick view link'));
   }
   if (rec && coll === 'quotes' && rec.signedAt) {
     extras.append(h('p', { class: 'ok' }, `Signed by ${rec.signedName} on ${rec.signedAt.slice(0, 10)}. The signed copy is in Scans.`));

@@ -92,9 +92,10 @@ function stream(dict, data) {
   return Buffer.concat([Buffer.from(`<< ${dict} /Length ${data.length} >>\nstream\n`, 'latin1'), data, Buffer.from('\nendstream', 'latin1')]);
 }
 
-// ops: text, rules and images in page coordinates. images: parsed images referenced by ops as idx.
-function makePdf(ops, images = []) {
-  const objs = [null, null, null, null, null, null]; // 1..6: catalog, pages, page, content, two fonts
+// pages: an array of op lists, one per page. ops: text, rules and images in page coordinates.
+// images: parsed images referenced by ops as idx.
+function makePdf(pages, images = []) {
+  const objs = [null, null, null, null]; // 1 catalog, 2 page tree, 3 Helvetica, 4 Helvetica-Bold
   const put = body => { objs.push(body); return objs.length; };
   const xobj = images.map((im, i) => {
     const smask = im.alpha
@@ -105,23 +106,21 @@ function makePdf(ops, images = []) {
       (smask ? ` /SMask ${smask} 0 R` : '');
     return { name: `Im${i + 1}`, num: put(stream(dict, im.data)) };
   });
-
-  const parts = [];
-  for (const op of ops) {
-    if (op.kind === 'rule') parts.push(`${op.w} w ${op.x1} ${op.y} m ${op.x2} ${op.y} l S`);
-    else if (op.kind === 'image') parts.push(`q ${op.w} 0 0 ${op.h} ${op.x} ${op.y} cm /Im${op.idx + 1} Do Q`);
-    else {
-      const x = op.align === 'right' ? op.x - width(op.text, op.size, op.bold) : op.x;
-      parts.push(`BT /${op.bold ? 'F2' : 'F1'} ${op.size} Tf ${x.toFixed(1)} ${op.y} Td (${esc(op.text)}) Tj ET`);
-    }
-  }
-  objs[0] = '<< /Type /Catalog /Pages 2 0 R >>';
-  objs[1] = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
   const xres = xobj.length ? ` /XObject << ${xobj.map(x => `/${x.name} ${x.num} 0 R`).join(' ')} >>` : '';
-  objs[2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >>${xres} >> >>`;
-  objs[3] = stream('', Buffer.from(parts.join('\n'), 'latin1'));
-  objs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
-  objs[5] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  const kids = pages.map(ops => {
+    const parts = ops.map(op => {
+      if (op.kind === 'rule') return `${op.w} w ${op.x1} ${op.y} m ${op.x2} ${op.y} l S`;
+      if (op.kind === 'image') return `q ${op.w} 0 0 ${op.h} ${op.x} ${op.y} cm /Im${op.idx + 1} Do Q`;
+      const x = op.align === 'right' ? op.x - width(op.text, op.size, op.bold) : op.x;
+      return `BT /${op.bold ? 'F2' : 'F1'} ${op.size} Tf ${x.toFixed(1)} ${op.y} Td (${esc(op.text)}) Tj ET`;
+    });
+    const content = put(stream('', Buffer.from(parts.join('\n'), 'latin1')));
+    return put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents ${content} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xres} >> >>`);
+  });
+  objs[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objs[1] = `<< /Type /Pages /Kids [${kids.map(k => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
+  objs[2] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
 
   const chunks = [Buffer.from('%PDF-1.4\n', 'latin1')];
   let len = chunks[0].length;
@@ -140,9 +139,33 @@ function makePdf(ops, images = []) {
   return Buffer.concat(chunks);
 }
 
-// d: { title, number, issueDate, dueLabel, due, biz, contact, lines, totals, taxRate, paidCents, notes, logo }
-// logo: a parsed image from parseImage, or null. shortcut: one page holds about 25 lines; longer quotes
-// need page breaks, add when a real one overflows.
+// Greedy word wrap to the text column (40pt margin, 515pt wide).
+function wrap(t, size, bold) {
+  const out = [];
+  for (const para of String(t ?? '').split('\n')) {
+    let line = '';
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && width(next, size, bold) > 515) { out.push(line); line = word; } else line = next;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+// Terms are sections: a title line, then the body, with a blank line between sections.
+function parseTerms(s) {
+  return String(s).split(/\n\s*\n/).map(b => b.trim()).filter(Boolean).map(b => {
+    const [title, ...rest] = b.split('\n');
+    return { title: title.trim(), body: rest.map(x => x.trim()).join(' ') };
+  });
+}
+
+// d: { title, number, issueDate, dueLabel, due, biz, contact, lines, totals, taxRate, paidCents, notes, logo,
+//      narrative: [{ text } | { image }], terms: text, signature, signLine }
+// Page 1 is the document. Then the narrative (text and images), then the contract terms. The signature
+// block sits on the last page, and the text there stops above it.
+// shortcut: the header, lines and totals stay on page 1; a very long narrative just adds pages.
 function documentPdf(d) {
   const ops = [];
   const text = (x, y, size, t, opts = {}) => ops.push({ kind: 'text', x, y, size, text: t, ...opts });
@@ -155,7 +178,7 @@ function documentPdf(d) {
   const bx = logo ? 106 : 40;
   if (logo) {
     const lw = 56, lh = 56 * logo.h / logo.w;
-    ops.push({ kind: "image", idx: 0, x: 40, y: 812 - lh, w: lw, h: lh });
+    ops.push({ kind: 'image', idx: 0, x: 40, y: 812 - lh, w: lw, h: lh });
   }
   text(bx, 800, 18, biz.businessName || '', { bold: true });
   let y = 782;
@@ -217,25 +240,59 @@ function documentPdf(d) {
   for (const line of String(d.notes || '').split('\n').filter(Boolean)) { text(40, ny, 9, line); ny -= 12; }
   if (biz.footer) text(40, 60, 9, biz.footer);
 
-  // Signature block: a drawn signature above a line once signed, or a blank line to sign on.
-  // shortcut: sits at a fixed height, so a very long quote's notes can run into it; add page breaks with the one-page limit.
+  // Later pages
   const sig = d.signature;
-  if (sig || d.signLine) {
-    rule(150, 40, 300);
-    text(40, 136, 9, 'Client signature');
-    if (sig) {
-      const img = sig.image;
-      const scale = Math.min(200 / img.w, 50 / img.h);
-      images.push(img);
-      ops.push({ kind: 'image', idx: images.length - 1, x: 40, y: 156, w: img.w * scale, h: img.h * scale });
-      text(40, 122, 9, `Signed by ${sig.name} on ${sig.date}`);
-    } else {
-      rule(150, 330, 555);
-      text(330, 136, 9, 'Date');
+  const signed = !!(sig || d.signLine);
+  const floor = signed ? 190 : 80; // text stops above the signature block
+  const pages = [ops];
+  let page = null, py = 0;
+  const newPage = () => { page = []; pages.push(page); py = 752; };
+  const room = need => { if (!page || py - need < floor) newPage(); };
+  const para = (size, t, bold = false) => {
+    for (const line of wrap(t, size, bold)) {
+      room(size + 5);
+      page.push({ kind: 'text', x: 40, y: py, size, text: line, bold });
+      py -= size + 5;
+    }
+  };
+  if (d.narrative && d.narrative.length) {
+    newPage();
+    for (const block of d.narrative) {
+      if (block.image) {
+        const img = block.image, scale = Math.min(515 / img.w, 300 / img.h), h = img.h * scale;
+        room(h + 14);
+        images.push(img);
+        page.push({ kind: 'image', idx: images.length - 1, x: 40, y: py - h, w: img.w * scale, h });
+        py -= h + 14;
+      } else {
+        para(10, block.text);
+        py -= 6;
+      }
     }
   }
+  if (d.terms) {
+    newPage();
+    para(14, 'Contract terms', true);
+    py -= 6;
+    for (const s of parseTerms(d.terms)) { para(10, s.title, true); para(9, s.body); py -= 8; }
+  }
 
-  return makePdf(ops, images);
+  // Signature block: a drawn signature above a line once signed, or a blank line to sign on.
+  if (signed) {
+    const sp = pages[pages.length - 1];
+    sp.push({ kind: 'rule', x1: 40, x2: 300, y: 150, w: 0.6 });
+    sp.push({ kind: 'text', x: 40, y: 136, size: 9, text: 'Client signature' });
+    if (sig) {
+      const img = sig.image, scale = Math.min(200 / img.w, 50 / img.h);
+      images.push(img);
+      sp.push({ kind: 'image', idx: images.length - 1, x: 40, y: 156, w: img.w * scale, h: img.h * scale });
+      sp.push({ kind: 'text', x: 40, y: 122, size: 9, text: `Signed by ${sig.name} on ${sig.date}` });
+    } else {
+      sp.push({ kind: 'rule', x1: 330, x2: 555, y: 150, w: 0.6 });
+      sp.push({ kind: 'text', x: 330, y: 136, size: 9, text: 'Date' });
+    }
+  }
+  return makePdf(pages, images);
 }
 
 module.exports = { documentPdf, parseImage, money, makePdf };

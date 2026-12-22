@@ -381,11 +381,41 @@ test('http: roles, team logins, signed contract, backup and restore', async () =
   assert.equal((await fetch(`${base}/api/restore`, { method: 'POST', headers: { Authorization: `Bearer ${owner}` }, body: '{"hello":1}' })).status, 400);
 });
 
+test('http: quote PDF adds a narrative page and the contract terms page, and stays one page otherwise', async () => {
+  const owner = (await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' })).body.token;
+  const cli = (await call('POST', '/api/contacts', { name: 'Pages Pat' }, owner)).body;
+  const lines = [{ description: 'Pat work', qty: 1, unitCents: 1000 }];
+  const pages = async body => {
+    const q = (await call('POST', '/api/quotes', { contactId: cli.id, status: 'sent', taxRate: 0, lines, ...body }, owner)).body;
+    const link = (await call('POST', `/api/quotes/${q.id}/link`, undefined, owner)).body;
+    const pdf = Buffer.from(await (await fetch(base + link.url)).arrayBuffer()).toString('latin1');
+    return Number(/\/Count (\d+)/.exec(pdf)[1]);
+  };
+  assert.equal(await pages({}), 1, 'a plain quote is one page');
+  assert.equal(await pages({ signature: 'customer signs' }), 2, 'a signable quote adds the terms page');
+  assert.equal(await pages({ signature: 'customer signs', narrative: 'Our plan.\n\nimage: 999' }), 3, 'narrative adds its own page before the terms');
+});
+
+test('http: quick view link shows a sent document to anyone with the link, never a draft', async () => {
+  const owner = (await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' })).body.token;
+  const cli = (await call('POST', '/api/contacts', { name: 'View Cy' }, owner)).body;
+  const draft = (await call('POST', '/api/quotes', { contactId: cli.id, status: 'draft', taxRate: 0, lines: [{ description: 'Cy work', qty: 1, unitCents: 1000 }] }, owner)).body;
+  assert.equal((await call('POST', `/api/quotes/${draft.id}/link`, undefined, owner)).status, 409, 'drafts get no link');
+  const sent = (await call('POST', '/api/quotes', { contactId: cli.id, status: 'sent', taxRate: 0, lines: [{ description: 'Cy work', qty: 1, unitCents: 1000 }] }, owner)).body;
+  const link = (await call('POST', `/api/quotes/${sent.id}/link`, undefined, owner)).body;
+  assert.match(link.url, /^\/view\/[A-Za-z0-9_-]{32}$/);
+  assert.equal((await call('POST', `/api/quotes/${sent.id}/link`, undefined, owner)).body.url, link.url, 'the same link every time');
+  const pdf = await fetch(base + link.url);
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  assert.equal((await fetch(base + '/view/not-a-real-token')).status, 404);
+});
+
 test("http: customer portal shows only the customer's own work and lets them sign it", async () => {
   const owner = (await call('POST', '/api/login', { username: 'owner', password: 'a long enough password' })).body.token;
   const ann = (await call('POST', '/api/contacts', { name: 'Portal Ann', company: 'Ann Co', notes: 'internal note' }, owner)).body;
   const bob = (await call('POST', '/api/contacts', { name: 'Portal Bob' }, owner)).body;
-  const annQuote = (await call('POST', '/api/quotes', { contactId: ann.id, status: 'sent', taxRate: 0, notes: 'secret', lines: [{ description: 'Ann work', qty: 1, unitCents: 2000 }] }, owner)).body;
+  const annQuote = (await call('POST', '/api/quotes', { contactId: ann.id, status: 'sent', taxRate: 0, notes: 'secret', signature: 'customer signs', lines: [{ description: 'Ann work', qty: 1, unitCents: 2000 }] }, owner)).body;
   const bobQuote = (await call('POST', '/api/quotes', { contactId: bob.id, status: 'sent', taxRate: 0, lines: [{ description: 'Bob work', qty: 1, unitCents: 3000 }] }, owner)).body;
   const draft = (await call('POST', '/api/quotes', { contactId: ann.id, status: 'draft', lines: [] }, owner)).body;
   assert.equal((await call('POST', '/api/users', { username: 'annportal', password: 'portal password 1', role: 'customer' }, owner)).status, 400, 'a customer login needs a contact');
@@ -407,6 +437,8 @@ test("http: customer portal shows only the customer's own work and lets them sig
   assert.equal((await call('POST', `/api/portal/quotes/${bobQuote.id}/sign`, { name: 'Ann', signature: 'data:image/png;base64,iVBORw0KGgo=' }, tok)).status, 404);
 
   const iconB64 = fs.readFileSync(path.join(__dirname, '..', 'web', 'icon-512.png')).toString('base64');
+  const plain = (await call('POST', '/api/quotes', { contactId: ann.id, status: 'sent', taxRate: 0, lines: [] }, owner)).body;
+  assert.equal((await call('POST', `/api/portal/quotes/${plain.id}/sign`, { name: 'Portal Ann', signature: `data:image/png;base64,${iconB64}` }, tok)).status, 409, 'no signature field, no signing');
   const signed = await call('POST', `/api/portal/quotes/${annQuote.id}/sign`, { name: 'Portal Ann', signature: `data:image/png;base64,${iconB64}` }, tok);
   assert.equal(signed.status, 200);
   assert.equal(signed.body.status, 'accepted');

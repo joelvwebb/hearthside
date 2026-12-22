@@ -7,6 +7,18 @@ class HttpError extends Error {
 }
 
 // Money is always integer cents. Rates are percentages (8.25 = 8.25%).
+// Standard contract sections for a quote's terms page. Each section: a title line, a blank line, then the body.
+const STANDARD_TERMS = [
+  'Scope of work', 'The work is the one described in the lines of this quote. Anything not listed is extra and is quoted separately before it starts.', '',
+  'Price and payment', 'The price is the total shown on this quote. Invoices are due within 30 days unless we agree otherwise in writing.', '',
+  'Changes', 'Changes to the scope are agreed in writing before the work starts. A change may alter the price and the timing.', '',
+  'Timing', 'Dates depend on timely replies and on materials arriving. We will tell you promptly if a delay changes the agreed dates.', '',
+  'Cancellation', 'Either party may end this agreement by written notice. Work done and materials ordered up to that point are payable.', '',
+  'Ownership', 'Files, materials and finished work pass to the customer when the balance is paid in full.', '',
+  'Liability', 'Our liability under this agreement is limited to the amount paid under it.', '',
+  'Acceptance', 'Signing this page accepts this quote and these terms.',
+].join('\n');
+
 const COLLECTIONS = {
   contacts: { label: 'Contacts', fields: [
     { name: 'kind', type: 'select', options: ['customer', 'lead', 'vendor'], def: 'customer' },
@@ -47,6 +59,9 @@ const COLLECTIONS = {
     { name: 'issueDate', type: 'date' },
     { name: 'validUntil', type: 'date' },
     { name: 'status', type: 'select', options: ['draft', 'sent', 'accepted', 'declined'], def: 'draft' },
+    { name: 'signature', type: 'select', options: ['none', 'customer signs'], def: 'none' },
+    { name: 'narrative', type: 'textarea' },
+    { name: 'terms', type: 'textarea', def: STANDARD_TERMS },
     { name: 'taxRate', type: 'rate' },
     { name: 'lines', type: 'lines' },
     { name: 'notes', type: 'textarea' },
@@ -677,6 +692,7 @@ function cleanAttachment(db, input) {
 }
 
 module.exports = {
+  STANDARD_TERMS,
   HttpError, COLLECTIONS, COLLECTION_NAMES, newDb, cleanRecord, totals, decorate, today,
   listRecords, createRecord, updateRecord, deleteRecord, quoteToInvoice, recordPayment,
   dashboard, profitReport, plStatement, pipeline, exportCsv, toCsv, hashPassword, checkPassword, tokenHash, branding, cleanBranding, smtpPublic, cleanSmtp, documentEmail, EMAIL_RE,

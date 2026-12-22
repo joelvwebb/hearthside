@@ -149,6 +149,17 @@ function signQuote(db, id, input) {
 }
 
 // A record the signed-in customer may see: its own, and not a draft (or, for invoices, anything but sent).
+// Quick view link: whoever holds the random token sees the sent document as a PDF, with no sign-in.
+const VIEWABLE = { quotes: r => r.status !== 'draft', invoices: r => r.status !== 'draft' && r.status !== 'void' };
+function viewDocument(res, token) {
+  const db = load();
+  const hit = Object.keys(VIEWABLE).map(coll => ({ coll, rec: db[coll].find(r => r.viewToken && r.viewToken === token) }))
+    .find(x => x.rec && VIEWABLE[x.coll](x.rec));
+  if (!hit) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+  res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${hit.rec.number}.pdf"`, 'Cache-Control': 'no-store' });
+  res.end(documentBytes(db, hit.coll, hit.rec));
+}
+
 function ownDocument(db, user, coll, id) {
   const rec = db[coll].find(r => r.id === id && r.contactId === user.contactId);
   const visible = coll === 'quotes' ? rec && rec.status !== 'draft' : rec && rec.status === 'sent';
@@ -172,7 +183,7 @@ function portalView(db, contactId) {
       const d = crm.decorate('quotes', q, day);
       return { id: q.id, number: q.number, issueDate: q.issueDate, validUntil: q.validUntil, status: q.status,
         subtotalCents: d.subtotalCents, taxCents: d.taxCents, totalCents: d.totalCents, lines: q.lines,
-        signedName: q.signedName || null, signedAt: q.signedAt || null };
+        signature: q.signature || 'none', signedName: q.signedName || null, signedAt: q.signedAt || null };
     }),
     invoices: mine(db.invoices).filter(i => i.status === 'sent').map(i => {
       const d = crm.decorate('invoices', i, day);
@@ -216,6 +227,17 @@ function addAttachment(db, { name, mime, bytes, contactId }) {
 }
 
 // The PDF for a quote or invoice. A signed quote returns its stored signed copy.
+// Narrative: paragraphs separated by blank lines. A paragraph "image: <id>" places an image from Scans.
+function narrativeBlocks(db, narrative) {
+  return String(narrative || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).map(x => {
+    const m = /^image:\s*(\d+)$/.exec(x);
+    if (!m) return { text: x };
+    const att = db.attachments.find(a => a.id === Number(m[1]) && /^image\//.test(a.mime));
+    const img = att && parseImage(attachmentBytes(att));
+    return img ? { image: img } : { text: `[image ${m[1]} not found]` };
+  });
+}
+
 function documentBytes(db, coll, rec, { contract = false, signature = null } = {}) {
   const meta = coll === 'quotes' && rec.signedAttachmentId && !signature && db.attachments.find(a => a.id === rec.signedAttachmentId);
   if (meta) return attachmentBytes(meta);
@@ -224,11 +246,14 @@ function documentBytes(db, coll, rec, { contract = false, signature = null } = {
   const contact = db.contacts.find(c => c.id === rec.contactId) || null;
   const paidCents = isQuote ? undefined : (rec.payments || []).reduce((s, x) => s + x.amountCents, 0);
   const isContract = isQuote && (contract || !!signature);
+  const signable = isQuote && rec.signature === 'customer signs';
   return documentPdf({
     title: isContract ? 'CONTRACT' : (isQuote ? 'QUOTE' : 'INVOICE'), number: rec.number, issueDate: rec.issueDate || crm.today(),
     dueLabel: isQuote ? 'Valid until' : 'Due', due: isQuote ? rec.validUntil : rec.dueDate,
     biz, contact, lines: rec.lines, taxRate: rec.taxRate, totals: crm.totals(rec.lines, rec.taxRate),
-    paidCents, notes: rec.notes, signature, signLine: contract && !signature,
+    paidCents, notes: rec.notes, signature, signLine: (contract || signable) && !signature,
+    narrative: isQuote ? narrativeBlocks(db, rec.narrative) : [],
+    terms: isContract || signable ? (rec.terms || crm.STANDARD_TERMS) : null,
     // Your uploaded logo if it is PNG or JPEG; otherwise the Hearthside icon. SVG and WebP are not printed.
     logo: parseImage(biz.logo || fs.readFileSync(path.join(WEB_DIR, 'icon-512.png'))),
   });
@@ -407,6 +432,7 @@ async function api(req, res, url) {
   }
   if ((m = /^\/api\/portal\/quotes\/(\d+)\/sign$/.exec(p)) && method === 'POST') {
     const own = ownDocument(db, user, 'quotes', Number(m[1]));
+    if (own.signature !== 'customer signs') throw new crm.HttpError(409, 'This quote does not ask for a signature');
     const q = signQuote(db, own.id, await readBody(req));
     save(db);
     return send(res, 200, crm.decorate('quotes', q, crm.today()));
@@ -512,6 +538,13 @@ async function api(req, res, url) {
     res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${rec.number}.pdf"`, 'Cache-Control': 'no-store' });
     return res.end(bytes);
   }
+  if ((m = /^\/api\/(quotes|invoices)\/(\d+)\/link$/.exec(p)) && method === 'POST') {
+    const rec = db[m[1]].find(r => r.id === Number(m[2]));
+    if (!rec) throw new crm.HttpError(404, 'Not found');
+    if (!VIEWABLE[m[1]](rec)) throw new crm.HttpError(409, 'Send it first, then make a view link');
+    if (!rec.viewToken) { rec.viewToken = crypto.randomBytes(24).toString('base64url'); save(db); }
+    return send(res, 200, { url: `/view/${rec.viewToken}` });
+  }
   if (p === '/api/pipeline' && method === 'GET') return send(res, 200, crm.pipeline(db, crm.today()));
   if (p === '/api/reports/pl' && method === 'GET') {
     const { from, to } = dateRange(url, true);
@@ -578,6 +611,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'");
   try {
     if (url.pathname.startsWith('/api/') || url.pathname === '/api') return await api(req, res, url);
+    if (url.pathname.startsWith('/view/') && req.method === 'GET') return viewDocument(res, url.pathname.slice(6));
     if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
     return serveStatic(req, res, url.pathname);
   } catch (err) {

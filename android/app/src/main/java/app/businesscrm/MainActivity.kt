@@ -591,7 +591,11 @@ class MainActivity : Activity() {
         bg({ Pair(api.list("quotes"), contactNames(api.list("contacts"))) }) { (quotes, names) ->
             val rows = quotes.objs().map { q ->
                 val who = names[q.optInt("contactId")] ?: "No client"
-                val signed = if (q.optString("signedAt").isNotBlank()) " · signed" else ""
+                val signed = when {
+                    q.optString("signedAt").isNotBlank() -> " · signed"
+                    q.optString("signature") == "customer signs" -> " · needs customer signature"
+                    else -> ""
+                }
                 rowCard("${q.getString("number")} · $who", "total ${Money.format(q.getLong("totalCents"))}$signed",
                     q.getString("status")) { quoteTapped(q) }
             }
@@ -614,7 +618,16 @@ class MainActivity : Activity() {
                 val body = JSONObject(q.toString()).put("status", statuses[status.selectedItemPosition]).put("notes", notes.text.toString())
                 bg({ api.obj("PUT", "/api/quotes/${q.getInt("id")}", body) }) { showSection("money") }
             }
+            .setNeutralButton("Share view link") { _, _ -> shareViewLink("quotes", q.getInt("id")) }
             .setNegativeButton("Cancel", null).show()
+    }
+
+    // The server makes (or reuses) the quick view link for a sent document; the phone hands it to any app.
+    private fun shareViewLink(coll: String, id: Int) {
+        bg({ api.obj("POST", "/api/$coll/$id/link").getString("url") }) { path ->
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, api.baseUrl + path)
+            startActivity(Intent.createChooser(send, "Share view link"))
+        }
     }
 
     private fun loadExpenses(body: FrameLayout) {
